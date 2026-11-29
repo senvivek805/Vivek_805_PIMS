@@ -1,3 +1,5 @@
+import calendar
+from datetime import datetime
 from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -6,6 +8,7 @@ from django.utils import timezone
 
 from leaves.models import LeaveType, LeaveApplication, LeaveBalance, Attendance, LeavePolicy
 from leaves.services import calculate_employee_leave_balances
+from accounts.permissions import RoleBasedPermission, IsManagerOrAdmin
 from .serializers import (
     LeaveTypeSerializer,
     LeaveApplicationSerializer,
@@ -26,7 +29,7 @@ class LeaveTypeListView(generics.ListAPIView):
 class LeaveApplicationListCreateView(generics.ListCreateAPIView):
     queryset = LeaveApplication.objects.all().order_by('-applied_at')
     serializer_class = LeaveApplicationSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedPermission] # Only operators+ can apply, all can view
 
     def perform_create(self, serializer):
         instance = serializer.save()
@@ -38,7 +41,7 @@ class LeaveApplicationListCreateView(generics.ListCreateAPIView):
 # 3. Leave Balance (List) - ROLE BASED FILTERING
 class LeaveBalanceListView(generics.ListAPIView):
     serializer_class = LeaveBalanceSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedPermission]
 
     def get_queryset(self):
         user = self.request.user
@@ -50,7 +53,8 @@ class LeaveBalanceListView(generics.ListAPIView):
         # Custom Role check (if PIMS has roles)
         if hasattr(user, 'role') and user.role:
             role_name = getattr(user.role, 'name', '')
-            if role_name in ['Admin', 'Manager']:
+            role_code = getattr(user.role, 'code', '')
+            if role_code in ['admin', 'manager'] or role_name in ['Admin', 'Manager']:
                 is_admin = True
 
         # 2. Check if admin requested a full refresh
@@ -85,9 +89,21 @@ class LeaveBalanceListView(generics.ListAPIView):
 
 # 4. Attendance (List & Mark)
 class AttendanceListCreateView(generics.ListCreateAPIView):
-    queryset = Attendance.objects.all().order_by('-date')
     serializer_class = AttendanceSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedPermission]
+
+    def get_queryset(self):
+        queryset = Attendance.objects.all().order_by('-date')
+        employee_id = self.request.query_params.get('employee')
+        month = self.request.query_params.get('month')
+        year = self.request.query_params.get('year')
+        
+        if employee_id:
+            queryset = queryset.filter(employee_id=employee_id)
+        if month and year:
+            queryset = queryset.filter(date__year=year, date__month=month)
+            
+        return queryset
 
     def perform_create(self, serializer):
         instance = serializer.save()
@@ -97,7 +113,8 @@ class AttendanceListCreateView(generics.ListCreateAPIView):
 
 # 5. Approve/Reject Leave Action
 class ApproveRejectLeaveView(APIView):
-    permission_classes = [IsAuthenticated]
+    # Sirf Manager aur Admin hi leave approve/reject kar sakte hain
+    permission_classes = [IsManagerOrAdmin]
 
     def post(self, request, pk):
         try:
@@ -126,3 +143,37 @@ class ApproveRejectLeaveView(APIView):
             return Response({'status': 'success', 'message': f'Leave {action}d successfully'})
         except LeaveApplication.DoesNotExist:
             return Response({'error': 'Leave not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+# 6. Bulk Attendance (Month-wise Save ke liye)
+class BulkAttendanceView(APIView):
+    permission_classes = [RoleBasedPermission]
+
+    def post(self, request):
+        employee_id = request.data.get('employee_id')
+        records = request.data.get('records', {}) # dict of 'YYYY-MM-DD': 'status'
+
+        if not employee_id:
+            return Response({'error': 'Employee ID required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from employees.models import Employee
+        try:
+            employee = Employee.objects.get(id=employee_id)
+        except Employee.DoesNotExist:
+            return Response({'error': 'Employee not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        updated_count = 0
+        for date_str, status_val in records.items():
+            if status_val:
+                Attendance.objects.update_or_create(
+                    employee=employee,
+                    date=date_str,
+                    defaults={'status': status_val}
+                )
+                updated_count += 1
+
+        if updated_count > 0:
+            # EL Calculation ke liye recalculate karna zaroori hai
+            calculate_employee_leave_balances(employee.id)
+
+        return Response({'status': 'success', 'message': f'Updated {updated_count} records.'})

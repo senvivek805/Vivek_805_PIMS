@@ -1,8 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import {
+  useEffect,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import Link from "next/link";
-import { Cinzel, Great_Vibes, Jost } from "next/font/google";
+import { Inter } from "next/font/google";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -14,11 +20,14 @@ import {
   ArrowRight,
   Loader2,
   AlertCircle,
+  TriangleAlert,
+  FileText,
+  BarChart3,
+  Users,
+  ShieldCheck,
 } from "lucide-react";
 
-const cinzel = Cinzel({ subsets: ["latin"], weight: ["400", "600", "700"] });
-const script = Great_Vibes({ subsets: ["latin"], weight: ["400"] });
-const sans = Jost({ subsets: ["latin"], weight: ["300", "400", "500"] });
+const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800"] });
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -26,33 +35,91 @@ const API_BASE_URL =
 // Image ko /public/login-bg.jpg naam se rakho
 const BG_IMAGE = "/login-bg.jpg";
 
-// true = login card left mein (building clear dikhti hai), false = right mein
+// true = login card left mein, false = right mein
 const CARD_LEFT = true;
 
-const GOLD = "#d9c08a";
+// "image"    = sirf photo
+// "animated" = sirf soft aurora + grid (photo ki zarurat nahi)
+// "both"     = photo ke upar aurora + grid
+const BG_MODE: "image" | "animated" | "both" = "animated";
+
+// Dashboard wali palette
+const ACCENT = "#4f5ce0";
+const INK = "#1e2433";
+const MUTED = "#6b7385";
+const BASE = "#e5e8f0";
+
+const fieldClass =
+  "pl-11 h-12 rounded-xl border-0 bg-transparent text-[#1e2433] placeholder:text-[#6b7385] text-sm focus-visible:ring-2 focus-visible:ring-[#5b6af0]/60 focus-visible:ring-offset-0";
+
+// Apne asli modules ke hisaab se text yahan edit karo
+const FEATURES = [
+  { icon: FolderKanban, title: "Projects", text: "Track status & milestones" },
+  { icon: FileText, title: "Documents", text: "One place for every file" },
+  { icon: BarChart3, title: "Reports", text: "Live progress insights" },
+  { icon: Users, title: "Teams", text: "Role-based access" },
+];
+
+function getGreeting(h: number) {
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+async function readJson(res: Response) {
+  try {
+    return await res.json();
+  } catch {
+    return {};
+  }
+}
 
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(false);
+  const [capsOn, setCapsOn] = useState(false);
   const [error, setError] = useState("");
-  const [hoverBtn, setHoverBtn] = useState(false);
-  const [pressBtn, setPressBtn] = useState(false);
+  const [greeting, setGreeting] = useState("Welcome back");
+  const [today, setToday] = useState("");
+
+  // Client par hi set hota hai, taaki hydration mismatch na ho
+  useEffect(() => {
+    const now = new Date();
+    setGreeting(getGreeting(now.getHours()));
+    setToday(
+      now.toLocaleDateString("en-IN", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      })
+    );
+  }, []);
+
+  function spotlight(e: MouseEvent<HTMLFormElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty("--mx", `${e.clientX - r.left}px`);
+    e.currentTarget.style.setProperty("--my", `${e.clientY - r.top}px`);
+  }
 
   async function getCsrfToken() {
     const res = await fetch(`${API_BASE_URL}/auth/csrf/`, {
       credentials: "include",
     });
-    const data = await res.json();
-    return data.csrfToken;
+    const data = await readJson(res);
+    return data.csrfToken as string;
   }
 
-  async function handleSubmit() {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (loading) return;
     setError("");
 
     if (!username.trim() || !password) {
-      setError("Username aur password dono zaroori hain.");
+      setError("Please enter both your username and password.");
       return;
     }
 
@@ -70,366 +137,418 @@ export default function LoginPage() {
         credentials: "include",
         body: JSON.stringify({
           username: username.trim(),
-          password: password,
+          password,
+          remember,
         }),
       });
 
-      const data = await res.json();
+      const data = await readJson(res);
 
       if (!res.ok) {
         setError(
           data.detail ||
             data.message ||
-            "Login failed. Username ya password galat hai."
+            "Incorrect username or password. Please try again."
         );
         setLoading(false);
         return;
       }
 
       window.location.href = "/dashboard";
-    } catch (err: any) {
-      setError("Server se connect nahi ho paya: " + (err.message || ""));
+    } catch {
+      setError(
+        "Cannot reach the server. Check your connection and try again."
+      );
       setLoading(false);
     }
   }
 
-  const glassInput =
-    "pl-11 pr-11 h-12 rounded-full border border-white/50 text-white placeholder:text-white/75 text-sm transition-colors focus-visible:border-[#d9c08a] focus-visible:ring-2 focus-visible:ring-[#d9c08a]/50 focus-visible:ring-offset-0";
-
-  const glassInputStyle = {
-    background:
-      "linear-gradient(135deg, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.10) 100%)",
-    boxShadow:
-      "inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -2px 6px rgba(0,0,0,0.12), 0 4px 10px rgba(0,0,0,0.12)",
-  };
-
-  const navPill =
-    "rounded-full border border-white/50 px-5 py-1.5 text-sm text-white hover:bg-white/25 transition-colors";
-
-  const btnShadow = loading
-    ? "0 4px 0 #334155, 0 10px 18px rgba(0,0,0,0.3)"
-    : pressBtn
-    ? "0 1px 0 #8f7640, 0 4px 8px rgba(0,0,0,0.3)"
-    : hoverBtn
-    ? "0 8px 0 #8f7640, 0 18px 28px rgba(217,192,138,0.4)"
-    : "0 6px 0 #8f7640, 0 14px 22px rgba(0,0,0,0.35)";
-  const btnTranslate = pressBtn ? 5 : hoverBtn ? -2 : 0;
+  function trackCaps(e: KeyboardEvent<HTMLInputElement>) {
+    setCapsOn(e.getModifierState("CapsLock"));
+  }
 
   const cardOrder = CARD_LEFT ? "md:order-1" : "md:order-2";
   const brandOrder = CARD_LEFT ? "md:order-2" : "md:order-1";
 
   return (
     <div
-      className={`${sans.className} relative min-h-screen w-full flex items-center justify-center p-3 sm:p-8 overflow-hidden`}
-      style={{ backgroundColor: "#1d4f5c" }}
+      className={`${inter.className} relative min-h-screen w-full flex items-center justify-center p-3 sm:p-8 overflow-hidden`}
+      style={{ backgroundColor: BASE, color: INK }}
     >
       <style>{`
-        @keyframes floatA { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-14px) } }
-        @keyframes floatB { 0%,100% { transform: translateY(0) } 50% { transform: translateY(12px) } }
-        .orb-a { animation: floatA 6s ease-in-out infinite; }
-        .orb-b { animation: floatB 7.5s ease-in-out infinite; }
-        .logo-float { animation: floatA 5s ease-in-out infinite; }
-        .login-card { transition: transform .35s ease, box-shadow .35s ease; }
-        .login-card:hover { transform: translateY(-6px); }
+        .neu { background:${BASE}; box-shadow: 10px 10px 22px rgba(163,170,190,.55), -10px -10px 22px rgba(255,255,255,.95); }
+        .neu-sm { background:${BASE}; box-shadow: 5px 5px 11px rgba(163,170,190,.5), -5px -5px 11px rgba(255,255,255,.95); }
+        .neu-in { background:${BASE}; box-shadow: inset 4px 4px 9px rgba(163,170,190,.55), inset -4px -4px 9px rgba(255,255,255,.95); }
+        @keyframes cardIn { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }
+        .card-in { animation: cardIn .6s ease-out both; }
+        .aurora { position: absolute; border-radius: 9999px; filter: blur(80px); will-change: transform; }
+        .aurora-gold { width: 46vmax; height: 46vmax; top: -18%; left: -10%; background: radial-gradient(circle, rgba(99,102,241,.30), transparent 65%); animation: driftA 22s ease-in-out infinite; }
+        .aurora-teal { width: 52vmax; height: 52vmax; bottom: -25%; right: -12%; background: radial-gradient(circle, rgba(168,85,247,.22), transparent 65%); animation: driftB 26s ease-in-out infinite; }
+        .aurora-mint { width: 30vmax; height: 30vmax; top: 35%; left: 40%; background: radial-gradient(circle, rgba(56,189,248,.20), transparent 65%); animation: driftA 30s ease-in-out infinite reverse; }
+        @keyframes driftA { 0%,100% { transform: translate(0,0) scale(1) } 50% { transform: translate(6vmax,4vmax) scale(1.12) } }
+        @keyframes driftB { 0%,100% { transform: translate(0,0) scale(1) } 50% { transform: translate(-5vmax,-6vmax) scale(1.1) } }
+        .blueprint { background-image: linear-gradient(rgba(79,92,224,.10) 1px, transparent 1px), linear-gradient(90deg, rgba(79,92,224,.10) 1px, transparent 1px); background-size: 48px 48px; -webkit-mask-image: radial-gradient(ellipse at center, #000 25%, transparent 78%); mask-image: radial-gradient(ellipse at center, #000 25%, transparent 78%); }
+        @keyframes nodePulse { 0%,100% { opacity: .35 } 50% { opacity: 1 } }
+        .node-dot { animation: nodePulse 4s ease-in-out infinite; }
+        .info-card { position: absolute; border-radius: 16px; padding: 12px 14px; color: ${INK}; animation: cardFloat 9s ease-in-out infinite; }
+        @keyframes cardFloat { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-12px) } }
+        .ticker { display: flex; width: max-content; white-space: nowrap; animation: tick 60s linear infinite; }
+        @keyframes tick { to { transform: translateX(-50%) } }
+        .spotlight { background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), rgba(99,102,241,.12), transparent 70%); opacity: 0; transition: opacity .3s ease; }
+        form:hover .spotlight { opacity: 1; }
+        @keyframes ping2 { 75%, 100% { transform: scale(2.2); opacity: 0 } }
+        .pulse-dot { animation: ping2 2s cubic-bezier(0,0,.2,1) infinite; }
+        .key-btn { background: linear-gradient(135deg,#6a78f5,#4f5ce0); color:#fff; box-shadow: 0 6px 0 #3a45b0, 0 14px 22px rgba(79,92,224,.35); transition: transform .12s ease, box-shadow .12s ease, filter .12s ease; }
+        .key-btn:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(1.06); box-shadow: 0 8px 0 #3a45b0, 0 18px 28px rgba(79,92,224,.4); }
+        .key-btn:active:not(:disabled) { transform: translateY(5px); box-shadow: 0 1px 0 #3a45b0, 0 4px 8px rgba(79,92,224,.3); }
+        .key-btn:focus-visible { outline: 2px solid ${INK}; outline-offset: 3px; }
         @media (prefers-reduced-motion: reduce) {
-          .orb-a, .orb-b, .logo-float { animation: none; }
-          .login-card:hover { transform: none; }
+          .card-in, .pulse-dot, .aurora, .node-dot, .info-card, .ticker { animation: none; }
+          .key-btn { transition: none; }
         }
       `}</style>
 
-      {/* Crystal-clear background image (Changed position to center) */}
+      {/* BACKGROUND */}
+      {BG_MODE !== "animated" && (
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage: `url(${BG_IMAGE})`,
+            backgroundSize: "cover",
+            backgroundPosition: "center center",
+            backgroundRepeat: "no-repeat",
+          }}
+        />
+      )}
+
+      {/* Light wash: dashboard jaisa base colour */}
       <div
         className="absolute inset-0"
         style={{
-          backgroundImage: `url(${BG_IMAGE})`,
-          backgroundSize: "cover",
-          backgroundPosition: "center center", 
-          backgroundRepeat: "no-repeat",
+          background:
+            BG_MODE === "animated"
+              ? BASE
+              : "linear-gradient(180deg, rgba(229,232,240,0.78) 0%, rgba(229,232,240,0.92) 100%)",
         }}
       />
 
-      {/* FRAME */}
-      <div
-        className="relative w-full max-w-5xl min-h-[620px] flex flex-col rounded-[32px] border border-white/55"
-        style={{
-          boxShadow:
-            "0 30px 70px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.6)",
-        }}
-      >
-        <div className="relative flex-1 flex flex-col p-4 sm:p-7">
-          {/* NAVBAR */}
-          <nav
-            className="flex items-center justify-end gap-2 rounded-full border border-white/50 px-3 sm:px-4 py-2"
-            style={{
-              background:
-                "linear-gradient(135deg, rgba(255,255,255,0.22), rgba(255,255,255,0.06))",
-              boxShadow: "inset 0 1px 0 rgba(255,255,255,0.5)",
-            }}
+      {BG_MODE !== "image" && (
+        <>
+          {/* Aurora blobs */}
+          <div aria-hidden className="absolute inset-0 overflow-hidden">
+            <div className="aurora aurora-gold" />
+            <div className="aurora aurora-teal" />
+            <div className="aurora aurora-mint" />
+          </div>
+
+          {/* Blueprint grid, fades towards the edges */}
+          <div aria-hidden className="absolute inset-0 blueprint" />
+
+          {/* Floating project nodes */}
+          <svg
+            aria-hidden
+            className="absolute inset-0 h-full w-full node-net"
+            preserveAspectRatio="xMidYMid slice"
+            viewBox="0 0 1000 700"
           >
-            <div className="flex items-center gap-2 sm:gap-3">
-              <Link
-                href="/login"
-                className="rounded-full px-5 py-1.5 text-sm font-medium"
-                style={{
-                  background: GOLD,
-                  color: "#0f3a40",
-                  boxShadow: "0 3px 0 #8f7640",
-                }}
-              >
-                Log in
-              </Link>
-              <Link href="/contact" className={`${navPill} text-xs`}>
-                Contact us
-              </Link>
+            <g stroke={ACCENT} strokeOpacity="0.25" strokeWidth="1" fill="none">
+              <path d="M80 120 L230 210 L380 140 L520 250" />
+              <path d="M700 90 L820 200 L930 130" />
+              <path d="M120 560 L280 480 L430 590 L600 520" />
+              <path d="M760 600 L880 520 L960 610" />
+            </g>
+            <g fill={ACCENT}>
+              {[
+                [80, 120], [230, 210], [380, 140], [520, 250],
+                [700, 90], [820, 200], [930, 130],
+                [120, 560], [280, 480], [430, 590], [600, 520],
+                [760, 600], [880, 520], [960, 610],
+              ].map(([cx, cy], i) => (
+                <circle
+                  key={i}
+                  cx={cx}
+                  cy={cy}
+                  r={i % 3 === 0 ? 3.5 : 2.5}
+                  fillOpacity="0.55"
+                  className="node-dot"
+                  style={{ animationDelay: `${(i % 7) * 0.6}s` }}
+                />
+              ))}
+            </g>
+          </svg>
+
+          {/* PIMS info cards (sirf bade screen par, sample data) */}
+          <div aria-hidden className="hidden lg:block absolute inset-0 pointer-events-none select-none">
+            {/* Progress */}
+            <div className="info-card neu-sm w-52 left-[2%] top-[9%]" style={{ animationDelay: "0s" }}>
+              <div className="flex items-center justify-between text-[11px] mb-2" style={{ color: MUTED }}>
+                <span>Project Alpha</span>
+                <span className="font-semibold" style={{ color: ACCENT }}>72%</span>
+              </div>
+              <div className="neu-in h-2 rounded-full overflow-hidden">
+                <div className="h-full rounded-full" style={{ width: "72%", background: "linear-gradient(90deg,#6a78f5,#4f5ce0)" }} />
+              </div>
+              <p className="text-[10px] mt-2" style={{ color: MUTED }}>Phase 3 of 4 &middot; On track</p>
             </div>
+
+            {/* Gantt */}
+            <div className="info-card neu-sm w-56 left-[1%] bottom-[10%]" style={{ animationDelay: "-3s" }}>
+              <p className="text-[11px] mb-2" style={{ color: MUTED }}>Timeline</p>
+              {[
+                ["6%", "52%"],
+                ["24%", "60%"],
+                ["44%", "48%"],
+              ].map(([ml, w], i) => (
+                <div key={i} className="neu-in h-2 rounded-full mb-1.5 relative">
+                  <div className="absolute h-full rounded-full" style={{ marginLeft: ml, width: w, background: i === 1 ? "#a855f7" : "#6366f1" }} />
+                </div>
+              ))}
+            </div>
+
+            {/* Stat */}
+            <div className="info-card neu-sm w-44 right-[2%] top-[8%]" style={{ animationDelay: "-5s" }}>
+              <p className="text-3xl font-extrabold leading-none" style={{ color: "#ea580c" }}>24</p>
+              <p className="text-[11px] mt-1.5" style={{ color: MUTED }}>Active projects</p>
+              <p className="text-[10px] mt-1 font-medium" style={{ color: "#16a34a" }}>+3 this month</p>
+            </div>
+
+            {/* Document */}
+            <div className="info-card neu-sm w-52 right-[1%] top-[40%]" style={{ animationDelay: "-2s" }}>
+              <div className="flex items-center gap-2.5">
+                <span className="neu-sm h-8 w-8 rounded-lg flex items-center justify-center">
+                  <FileText className="h-4 w-4" style={{ color: "#ea580c" }} />
+                </span>
+                <span>
+                  <span className="block text-[11px] font-medium">Site_Report_Q3.pdf</span>
+                  <span className="block text-[10px]" style={{ color: MUTED }}>Updated 2 hours ago</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Team */}
+            <div className="info-card neu-sm w-48 right-[3%] bottom-[9%]" style={{ animationDelay: "-4s" }}>
+              <div className="flex items-center">
+                {["#6366f1", "#14b8a6", "#f59e0b", "#a855f7"].map((c, i) => (
+                  <span key={i} className="h-7 w-7 rounded-full border-2 -ml-2 first:ml-0" style={{ background: c, borderColor: BASE }} />
+                ))}
+                <span className="ml-2 text-[11px]" style={{ color: MUTED }}>+4</span>
+              </div>
+              <p className="text-[11px] mt-2" style={{ color: MUTED }}>8 team members online</p>
+            </div>
+          </div>
+
+          {/* Bottom ticker */}
+          <div aria-hidden className="absolute bottom-3 left-0 right-0 overflow-hidden pointer-events-none select-none">
+            <div className="ticker text-[11px] tracking-[0.3em] uppercase" style={{ color: "#9aa1b5" }}>
+              {Array.from({ length: 2 }).map((_, k) => (
+                <span key={k} className="px-6">
+                  Projects &nbsp;/&nbsp; Milestones &nbsp;/&nbsp; Documents &nbsp;/&nbsp; Reports &nbsp;/&nbsp; Approvals &nbsp;/&nbsp; Teams &nbsp;/&nbsp; Budgets &nbsp;/&nbsp; Timelines &nbsp;/&nbsp;
+                  Projects &nbsp;/&nbsp; Milestones &nbsp;/&nbsp; Documents &nbsp;/&nbsp; Reports &nbsp;/&nbsp; Approvals &nbsp;/&nbsp; Teams &nbsp;/&nbsp; Budgets &nbsp;/&nbsp; Timelines &nbsp;/&nbsp;
+                </span>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* FRAME */}
+      <div className="neu relative w-full max-w-5xl min-h-[620px] flex flex-col rounded-[32px]">
+        <div className="relative flex-1 flex flex-col p-4 sm:p-7">
+          {/* NAVBAR: brand mark left, contact right */}
+          <nav className="neu-sm flex items-center justify-between rounded-full px-4 py-2">
+            <div className="flex items-center gap-2.5">
+              <span className="neu-sm h-8 w-8 rounded-lg flex items-center justify-center">
+                <FolderKanban className="h-4 w-4" style={{ color: ACCENT }} />
+              </span>
+              <span className="text-lg font-extrabold tracking-wide" style={{ color: INK }}>
+                PIMS
+              </span>
+            </div>
+            <Link
+              href="/contact"
+              className="neu-sm rounded-full px-5 py-1.5 text-sm font-medium transition-colors hover:text-[#4f5ce0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#4f5ce0]"
+              style={{ color: "#3b4256" }}
+            >
+              Contact us
+            </Link>
           </nav>
 
           {/* BODY */}
           <div className="flex-1 grid md:grid-cols-2 gap-8 md:gap-6 items-center mt-6">
-            
-            {/* 👇 PIMS BRANDING (Icon above, Text below) */}
+            {/* BRANDING: the one big moment */}
             <div
-              className={`text-white px-2 sm:px-6 md:px-10 order-2 ${brandOrder} flex flex-col items-center text-center`}
+              className={`order-1 ${brandOrder} px-2 sm:px-6 md:px-10 flex flex-col items-center text-center`}
             >
-              <div
-                className="p-6 sm:p-8 flex flex-col items-center text-center"
+              <h1
+                className="text-6xl sm:text-8xl font-extrabold leading-none mb-6 inline-block"
                 style={{
-                  background:
-                    "radial-gradient(ellipse at center, rgba(6,32,38,0.5) 0%, rgba(6,32,38,0.22) 55%, rgba(6,32,38,0) 75%)",
+                  letterSpacing: "0.06em",
+                  color: INK,
+                  textShadow: "3px 3px 6px rgba(163,170,190,.7), -3px -3px 6px rgba(255,255,255,.95)",
+                  borderBottom: `4px solid ${ACCENT}`,
+                  paddingBottom: "10px",
                 }}
               >
-                
-                {/* 1. FolderKanban Icon Centered Above PIMS */}
-                <div
-                  className="logo-float h-16 w-16 rounded-2xl flex items-center justify-center mb-4 border"
-                  style={{
-                    borderColor: `${GOLD}cc`,
-                    background:
-                      "linear-gradient(135deg, rgba(255,255,255,0.32), rgba(255,255,255,0.08))",
-                    boxShadow:
-                      "0 14px 28px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.5)",
-                  }}
-                >
-                  <FolderKanban className="h-8 w-8" style={{ color: GOLD }} />
-                </div>
+                PIMS
+              </h1>
+              <p
+                className="text-xl sm:text-2xl font-semibold leading-snug max-w-md"
+                style={{ color: "#3b4256" }}
+              >
+                Project Information Management System
+              </p>
 
-                {/* 2. PIMS Text with Full Underline */}
-                <h1
-                  className={`${cinzel.className} text-7xl sm:text-8xl font-bold leading-none mb-6 inline-block`}
-                  style={{
-                    letterSpacing: "0.10em",
-                    color: "#f6ebc9",
-                    textShadow:
-                      "1px 1px 0 #cdb26f, 2px 2px 0 #b99e5e, 3px 3px 0 #a78d51, 4px 4px 0 #957c45, 5px 5px 0 #826c3b, 6px 6px 0 #705d32, 8px 12px 22px rgba(0,0,0,0.6)",
-                    borderBottom: `4px solid ${GOLD}`,
-                    paddingBottom: "10px",
-                  }}
-                >
-                  PIMS
-                </h1>
-
-                {/* 3. Subtitle */}
-                <p
-                  className={`${script.className} text-4xl sm:text-5xl text-white leading-tight max-w-md mx-auto`}
-                  style={{
-                    textShadow:
-                      "0 2px 10px rgba(0,0,0,0.65), 0 4px 18px rgba(0,0,0,0.45)",
-                  }}
-                >
-                  Project Information Management System
-                </p>
+              {/* Status pill */}
+              <div className="neu-sm mt-6 inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-medium" style={{ color: "#3b4256" }}>
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 pulse-dot" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+                All systems operational
               </div>
+
+              {/* Feature tiles */}
+              <ul className="mt-6 grid grid-cols-2 gap-3 w-full max-w-md text-left">
+                {FEATURES.map(({ icon: Icon, title, text }) => (
+                  <li key={title} className="neu-sm rounded-2xl p-3 flex items-start gap-3">
+                    <span className="neu-sm h-9 w-9 shrink-0 rounded-xl flex items-center justify-center">
+                      <Icon className="h-4 w-4" style={{ color: ACCENT }} />
+                    </span>
+                    <span>
+                      <span className="block text-sm font-semibold" style={{ color: INK }}>
+                        {title}
+                      </span>
+                      <span className="block text-xs leading-snug" style={{ color: MUTED }}>
+                        {text}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
 
             {/* LOGIN CARD */}
-            <div className={`order-1 ${cardOrder}`}>
-              <div
-                className="login-card relative rounded-[28px] border border-white/60 p-6 sm:p-8 text-white overflow-hidden"
-                style={{
-                  background:
-                    "linear-gradient(135deg, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.10) 45%, rgba(10,40,40,0.28) 100%)",
-                  boxShadow:
-                    "0 28px 60px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.7), inset 0 -1px 0 rgba(255,255,255,0.15)",
-                }}
+            <div className={`order-2 ${cardOrder}`}>
+              <form
+                onSubmit={handleSubmit}
+                onMouseMove={spotlight}
+                noValidate
+                className="neu card-in relative rounded-[28px] p-6 sm:p-8 overflow-hidden"
               >
-                {/* Glass shine streak */}
-                <div
-                  className="pointer-events-none absolute -top-1/2 -left-1/4 h-full w-1/2 rotate-12"
-                  style={{
-                    background:
-                      "linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.16) 50%, rgba(255,255,255,0) 100%)",
-                  }}
-                />
-
+                {/* Cursor spotlight */}
+                <div aria-hidden className="spotlight pointer-events-none absolute inset-0" />
                 <div className="relative">
-                  {/* Lock Icon */}
-                  <div className="flex justify-center mb-4">
-                    <div
-                      className="h-16 w-16 rounded-full flex items-center justify-center border"
-                      style={{
-                        borderColor: `${GOLD}cc`,
-                        background:
-                          "linear-gradient(135deg, rgba(255,255,255,0.32), rgba(255,255,255,0.08))",
-                        boxShadow:
-                          "0 12px 24px rgba(0,0,0,0.4), inset 0 2px 0 rgba(255,255,255,0.5)",
-                      }}
-                    >
-                      <Lock className="h-6 w-6" style={{ color: GOLD }} />
-                    </div>
-                  </div>
-
-                  {/* Welcome */}
                   <div className="text-center mb-6">
-                    <h2
-                      className={`${script.className} text-6xl mb-2`}
-                      style={{
-                        color: "#f6ebc9", // 👈 PIMS wala colour
-                        textShadow: "1px 1px 0 #cdb26f, 2px 2px 0 #b99e5e, 3px 3px 0 #a78d51, 4px 4px 0 #957c45, 5px 5px 0 #826c3b, 6px 6px 0 #705d32, 8px 12px 22px rgba(0,0,0,0.6)", // 👈 PIMS wali 3D shadow
-                      }}
-                    >
-                      Welcome
+                    <h2 className="text-3xl font-extrabold mb-1.5" style={{ color: INK }}>
+                      {greeting}
                     </h2>
-                    <p
-                      className="text-[#f6ebc9]/90 text-xl tracking-wide font-medium"
-                      style={{ textShadow: "0 2px 6px rgba(0,0,0,0.6)" }} // 👈 Subtitle me bhi halki shadow
-                    >
-                      Login to continue your journey
+                    <p className="text-sm" style={{ color: MUTED }}>
+                      Sign in to open your projects
                     </p>
+                    {today && (
+                      <p className="text-xs mt-1" style={{ color: "#8a91a5" }}>{today}</p>
+                    )}
                   </div>
 
-                  {/* Error */}
                   {error && (
                     <div
-                      className="px-3 py-2 rounded-xl text-xs flex items-center gap-2 mb-4 border border-red-300/60"
-                      style={{
-                        background: "rgba(254, 226, 226, 0.95)",
-                        color: "#b91c1c",
-                      }}
+                      role="alert"
+                      className="px-3 py-2.5 rounded-xl text-sm flex items-start gap-2 mb-4 border border-red-200"
+                      style={{ background: "#fee2e2", color: "#b91c1c" }}
                     >
-                      <AlertCircle className="h-4 w-4 flex-shrink-0" />
+                      <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
                       <p className="font-medium">{error}</p>
                     </div>
                   )}
 
                   {/* Username */}
                   <div className="space-y-1.5 mb-4">
-                    <Label
-                      htmlFor="username"
-                      className="text-white font-normal text-xs pl-4"
-                      style={{ textShadow: "0 1px 6px rgba(0,0,0,0.5)" }}
-                    >
-                      Username or Email
+                    <Label htmlFor="username" className="font-medium text-sm pl-1" style={{ color: "#3b4256" }}>
+                      Username or email
                     </Label>
-                    <div className="relative">
-                      <User className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-white z-10" />
+                    <div className="neu-in rounded-xl relative">
+                      <User className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 z-10" style={{ color: MUTED }} />
                       <Input
                         id="username"
+                        name="username"
                         type="text"
+                        autoComplete="username"
+                        autoFocus
                         placeholder="Enter your username"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSubmit();
-                        }}
-                        className={glassInput}
-                        style={glassInputStyle}
+                        className={`${fieldClass} pr-4`}
                       />
                     </div>
                   </div>
 
                   {/* Password */}
                   <div className="space-y-1.5 mb-4">
-                    <Label
-                      htmlFor="password"
-                      className="text-white font-normal text-xs pl-4"
-                      style={{ textShadow: "0 1px 6px rgba(0,0,0,0.5)" }}
-                    >
+                    <Label htmlFor="password" className="font-medium text-sm pl-1" style={{ color: "#3b4256" }}>
                       Password
                     </Label>
-                    <div className="relative">
-                      <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-white z-10" />
+                    <div className="neu-in rounded-xl relative">
+                      <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 z-10" style={{ color: MUTED }} />
                       <Input
                         id="password"
+                        name="password"
                         type={showPassword ? "text" : "password"}
-                        placeholder="••••••••"
+                        autoComplete="current-password"
+                        placeholder="Enter your password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSubmit();
-                        }}
-                        className={glassInput}
-                        style={glassInputStyle}
+                        onKeyUp={trackCaps}
+                        onKeyDown={trackCaps}
+                        className={`${fieldClass} pr-11`}
                       />
                       <button
                         type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        aria-label={
-                          showPassword ? "Hide password" : "Show password"
-                        }
-                        className="absolute right-4 top-1/2 -translate-y-1/2 text-white hover:text-[#d9c08a] z-10"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        className="absolute right-4 top-1/2 -translate-y-1/2 hover:text-[#4f5ce0] z-10 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#4f5ce0]"
+                        style={{ color: MUTED }}
                       >
-                        {showPassword ? (
-                          <EyeOff className="h-4 w-4" />
-                        ) : (
-                          <Eye className="h-4 w-4" />
-                        )}
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
+                    {capsOn && (
+                      <p className="flex items-center gap-1.5 text-xs pl-1" style={{ color: "#d97706" }}>
+                        <TriangleAlert className="h-3.5 w-3.5" />
+                        Caps Lock is on
+                      </p>
+                    )}
                   </div>
 
                   {/* Remember + Forgot */}
-                  <div className="flex items-center justify-between mb-6 text-xs">
+                  <div className="flex items-center justify-between mb-6 text-sm">
                     <div className="flex items-center gap-2">
                       <input
                         type="checkbox"
                         id="remember"
-                        className="h-3.5 w-3.5 rounded border-white/60"
-                        style={{ accentColor: GOLD }}
+                        checked={remember}
+                        onChange={(e) => setRemember(e.target.checked)}
+                        className="h-4 w-4 rounded"
+                        style={{ accentColor: ACCENT }}
                       />
-                      <Label
-                        htmlFor="remember"
-                        className="text-white font-normal cursor-pointer"
-                        style={{ textShadow: "0 1px 6px rgba(0,0,0,0.5)" }}
-                      >
-                        Remember Me
+                      <Label htmlFor="remember" className="font-normal cursor-pointer" style={{ color: "#3b4256" }}>
+                        Remember me
                       </Label>
                     </div>
                     <Link
-                      href="#"
-                      className="hover:underline underline-offset-4"
-                      style={{
-                        color: "#f1dfae",
-                        textShadow: "0 1px 6px rgba(0,0,0,0.5)",
-                      }}
+                      href="/forgot-password"
+                      className="font-medium hover:underline underline-offset-4"
+                      style={{ color: ACCENT }}
                     >
-                      Forgot Password?
+                      Forgot password?
                     </Link>
                   </div>
 
-                  {/* LOGIN Button (3D key) */}
+                  {/* Sign in (3D key button) */}
                   <button
-                    type="button"
-                    onClick={handleSubmit}
+                    type="submit"
                     disabled={loading}
-                    onMouseEnter={() => setHoverBtn(true)}
-                    onMouseLeave={() => {
-                      setHoverBtn(false);
-                      setPressBtn(false);
-                    }}
-                    onMouseDown={() => setPressBtn(true)}
-                    onMouseUp={() => setPressBtn(false)}
-                    className="w-full h-12 rounded-full font-medium text-sm tracking-[0.25em] flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
-                    style={{
-                      background: loading
-                        ? "linear-gradient(135deg, #64748b 0%, #475569 100%)"
-                        : hoverBtn
-                        ? "linear-gradient(135deg, #f0dfb0 0%, #d9c08a 100%)"
-                        : "linear-gradient(135deg, #e8d3a0 0%, #c9ad6e 100%)",
-                      color: loading ? "#fff" : "#0f3a40",
-                      boxShadow: btnShadow,
-                      transform: `translateY(${btnTranslate}px)`,
-                      transition: "all 0.15s ease",
-                    }}
+                    className="key-btn w-full h-12 rounded-full font-semibold text-sm tracking-[0.2em] flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
+                    style={loading ? { background: "linear-gradient(135deg,#64748b,#475569)" } : undefined}
                   >
                     {loading ? (
                       <>
@@ -438,38 +557,31 @@ export default function LoginPage() {
                       </>
                     ) : (
                       <>
-                        LOGIN
+                        SIGN IN
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}
                   </button>
 
                   {/* Register */}
-                  <div className="flex items-center justify-center gap-3 pt-7">
-                    <p
-                      className="text-center text-xs text-white"
-                      style={{ textShadow: "0 1px 6px rgba(0,0,0,0.6)" }}
-                    >
-                      Don&apos;t have an account?
-                    </p>
+                  <p className="text-center text-sm pt-6" style={{ color: MUTED }}>
+                    New to PIMS?{" "}
                     <Link
                       href="/register"
-                      aria-label="Create an account"
-                      className="h-10 w-10 rounded-full flex items-center justify-center border hover:bg-white/25 transition-colors"
-                      style={{
-                        borderColor: `${GOLD}cc`,
-                        color: "white",
-                        background:
-                          "linear-gradient(135deg, rgba(255,255,255,0.3), rgba(255,255,255,0.08))",
-                        boxShadow:
-                          "0 6px 12px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.45)",
-                      }}
+                      className="font-semibold underline underline-offset-4"
+                      style={{ color: ACCENT }}
                     >
-                      <span className="text-sm leading-none">+</span>
+                      Create an account
                     </Link>
-                  </div>
+                  </p>
+
+                  {/* Trust line */}
+                  <p className="flex items-center justify-center gap-1.5 text-xs pt-4" style={{ color: "#8a91a5" }}>
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Encrypted connection &middot; Secure session
+                  </p>
                 </div>
-              </div>
+              </form>
             </div>
           </div>
         </div>

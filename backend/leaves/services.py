@@ -92,9 +92,10 @@ def calculate_employee_leave_balances(employee_id):
 
                 cursor = next_month
 
-        # ---- 4. Used days (approved leaves inside this leave year) ----
-        # Count overlap so boundary-crossing leaves aren't lost.
+        # ---- 4. Used days (approved leaves + direct attendance) ----
         used = Decimal('0.0')
+        
+        # 4a. Leave Application se aane wali leaves
         approved = LeaveApplication.objects.filter(
             employee=employee,
             leave_type=policy.leave_type,
@@ -107,6 +108,18 @@ def calculate_employee_leave_balances(employee_id):
             eff_end = min(leave.to_date, year_end)
             if eff_end >= eff_start:
                 used += Decimal(str((eff_end - eff_start).days + 1))
+
+        # 4b. Direct Attendance se aane wali CL / EL
+        att_status = policy.leave_type.code.lower() # e.g. 'cl' ya 'el'
+        
+        # Agar leave type CL, EL ya SL hai, toh attendance se count karo
+        if att_status in ['cl', 'el', 'sl']:
+            direct_attendance_count = Attendance.objects.filter(
+                employee=employee,
+                date__range=[year_start, year_end],
+                status__iexact=att_status  # iexact case-insensitive match karega
+            ).count()
+            used += Decimal(str(direct_attendance_count))
 
         # ---- 5. Upsert LeaveBalance ----
         LeaveBalance.objects.update_or_create(

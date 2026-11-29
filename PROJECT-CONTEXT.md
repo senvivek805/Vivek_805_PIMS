@@ -590,3 +590,24 @@ notepad PROJECT-CONTEXT.md
 ### ⚠️ Kal Ka Plan (Pending)
 - [ ] **Leave Balance Calculation Fix:** Joining date ke hisaab se year calculate karna, CL/EL pro-rata logic, aur EL ke liye 20 days attendance condition ko fix/test karna (current logic me kuch data mismatch aa raha hai).
 - [ ] Frontend me "My Leave Balances" ka dashboard/cards banana.
+## ✅ Aaj Ka Kaam (29 Nov 2026)
+
+### Leave & Attendance Integration
+- [x] `models.py` me Attendance ke choices me `cl`, `el`, aur `lwp` add kiya.
+- [x] `services.py` me calculation fix ki, taaki direct attendance (CL/EL) mark karne par Leave Balances se auto-deduct ho.
+- [x] Naya `BulkAttendanceView` API banaya (Month-wise data save karne ke liye).
+- [x] Frontend me **Month-wise Attendance Grid** banaya (Employee & Month filter ke saath).
+- [x] **Weekend Lock:** Saturday aur Sunday ko automatically "Holiday" mark kar diya aur dropdown disable kar diya.
+
+### Frontend Cleanup & UI
+- [x] `AppSidebar.tsx` se duplicate "Leave Management" dropdown hataya. Ab "Leave Balances" aur "Attendance" alag flat links hain.
+- [x] Purane "Leave Application" form ko hata diya kyunki ab attendance grid se hi leave deduct ho rahi hai.
+
+### Professional Login Page (UI Redesign)
+- [x] 3D Glassmorphism hata kar **Professional Split-Screen Layout** (SPIMS/Institutional style) banaya.
+- [x] Left side me Institute branding aur Project details add ki.
+- [x] Right side me clean white card me standard ERP jaisa Login form design kiya.
+
+### Backend Security (RBAC)
+- [x] `accounts/permissions.py` me custom permissions (`RoleBasedPermission`, `IsManagerOrAdmin`) banaye.
+- [x] `settings.py` me global API security apply kar di (GET sabke liye, Write/Delete sirf Admin/Manager/Operator ke liye).
