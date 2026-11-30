@@ -30,6 +30,7 @@ import {
   CheckCircle2,
   Plus,
   Wallet,
+  History, // <-- Naya icon add kiya
 } from "lucide-react";
 import {
   getFundReceipt,
@@ -227,6 +228,16 @@ export default function FundReceiptDetailPage() {
               <p className="text-sm text-slate-500">
                 Received on {formatDate(receipt.receipt_date)}
               </p>
+
+              {/* Carry Forward Badge (Naya Add Kiya) */}
+              {receipt.fund_type === "carry_forward" && receipt.source_financial_year && (
+                <div className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+                  <History className="h-4 w-4" />
+                  <span className="text-xs font-bold">
+                    Transferred from FY {receipt.source_financial_year}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 

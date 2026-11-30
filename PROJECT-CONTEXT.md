@@ -611,3 +611,16 @@ notepad PROJECT-CONTEXT.md
 ### Backend Security (RBAC)
 - [x] `accounts/permissions.py` me custom permissions (`RoleBasedPermission`, `IsManagerOrAdmin`) banaye.
 - [x] `settings.py` me global API security apply kar di (GET sabke liye, Write/Delete sirf Admin/Manager/Operator ke liye).
+## ✅ Aaj Ka Kaam (30 Nov 2026)
+
+### Fund Receipt — Carry Forward Feature
+- [x] `funds/models.py` me `fund_type` choices me `carry_forward` add kiya.
+- [x] `funds/models.py` me naya field `source_financial_year` add kiya (pichle saal ka track rakhne ke liye).
+- [x] Database migrations `makemigrations` aur `migrate` successfully chalaye.
+- [x] `frontend/src/lib/api/funds.ts` me `carry_forward` type aur `source_financial_year` field add ki.
+- [x] **New Fund Form:** Jab Fund Type me "Carry Forward" select karte hain, toh ek naya "Source Financial Year" select karne ka amber box aata hai.
+- [x] **Fund Detail Page:** Agar fund carry forward hai, toh amount ke neeche ek badge aata hai: `Transferred from FY xxxx-xx`.
+
+### ⏳ Kal Ka Plan (Pending)
+- [ ] **Auto-Calculate Carry Forward API:** Backend me ek naya API endpoint banana jo pichle saal ka `(Total Received - Total Spent)` calculate karke unspent balance nikaale.
+- [ ] **Frontend Auto-Fill:** Jab user New Fund Receipt form me Project, Source FY aur Carry Forward select kare, toh Amount field automatically us unspent balance se fill ho jaye.

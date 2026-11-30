@@ -19,6 +19,7 @@ class FundReceipt(BaseModel):
         ('sponsored', 'Sponsored Project'),
         ('seed', 'Seed Money'),
         ('infra', 'Infrastructure'),
+        ('carry_forward', 'Carry Forward (Unspent Balance)'), # <-- Naya type add kiya
         ('other', 'Other'),
     ]
 
@@ -54,6 +55,14 @@ class FundReceipt(BaseModel):
         max_digits=15,
         decimal_places=2,
         verbose_name='Amount Received (₹)'
+    )
+
+    source_financial_year = models.CharField(
+        max_length=20,
+        blank=True,
+        null=True,
+        verbose_name='Source Financial Year',
+        help_text='Agar Carry Forward hai, toh pichla year likhein (e.g. 2024-25)'
     )
 
     remarks = models.TextField(blank=True, verbose_name='Remarks')

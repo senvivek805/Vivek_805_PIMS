@@ -18,6 +18,7 @@ export type FundType =
   | "sponsored"
   | "seed"
   | "infra"
+  | "carry_forward" // <-- Naya type add kiya
   | "other";
 
 export interface FundReceipt {
@@ -37,6 +38,7 @@ export interface FundReceipt {
   fund_type: FundType;
   fund_type_display?: string;
   amount_received: string | number;
+  source_financial_year?: string | null; // <-- Naya field
   remarks?: string;
   // Summary fields
   total_breakup?: number;
@@ -57,6 +59,7 @@ export interface FundReceiptCreateUpdate {
   receipt_reference_no: string;
   fund_type: FundType;
   amount_received: number;
+  source_financial_year?: string; // <-- Naya field
   remarks?: string;
 }
 
@@ -176,6 +179,7 @@ export const FUND_TYPE_LABELS: Record<FundType, string> = {
   sponsored: "Sponsored",
   seed: "Seed Money",
   infra: "Infrastructure",
+  carry_forward: "Carry Forward (Unspent Balance)", // <-- Naya Label
   other: "Other",
 };
 

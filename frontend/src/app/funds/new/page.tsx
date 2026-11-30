@@ -19,6 +19,7 @@ import {
   FileText,
   Calendar,
   Building2,
+  History,
 } from "lucide-react";
 import {
   createFundReceipt,
@@ -42,6 +43,7 @@ export default function NewFundReceiptPage() {
   const [projectId, setProjectId] = useState<number | "">("");
   const [financialYear, setFinancialYear] = useState("2026-27");
   const [fundType, setFundType] = useState<FundType>("grant");
+  const [sourceFy, setSourceFy] = useState(""); // <-- Naya State
   const [receiptDate, setReceiptDate] = useState("");
   const [receiptRef, setReceiptRef] = useState("");
   const [amount, setAmount] = useState("");
@@ -97,6 +99,10 @@ export default function NewFundReceiptPage() {
       setError("Financial Year zaroori hai.");
       return;
     }
+    if (fundType === "carry_forward" && !sourceFy) {
+      setError("Carry Forward ke liye Source Year select karna zaroori hai.");
+      return;
+    }
     if (!receiptDate) {
       setError("Receipt Date zaroori hai.");
       return;
@@ -121,6 +127,10 @@ export default function NewFundReceiptPage() {
         amount_received: parseFloat(amount),
         remarks: remarks,
       };
+
+      if (fundType === "carry_forward") {
+        payload.source_financial_year = sourceFy;
+      }
 
       const created = await createFundReceipt(payload);
       setSuccess("Fund Receipt successfully create ho gaya! 🎉");
@@ -284,6 +294,31 @@ export default function NewFundReceiptPage() {
                 ))}
               </select>
             </div>
+
+            {/* Source Financial Year (Conditional) */}
+            {fundType === "carry_forward" && (
+              <div className="space-y-1.5 md:col-span-2 p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <label className="text-amber-800 font-bold text-xs pl-2 flex items-center gap-1.5">
+                  <History className="h-3.5 w-3.5" />
+                  Source Financial Year *
+                </label>
+                <select
+                  value={sourceFy}
+                  onChange={(e) => setSourceFy(e.target.value)}
+                  className="w-full h-11 px-4 rounded-xl bg-white text-sm text-slate-700 border border-amber-300 outline-none"
+                >
+                  <option value="">Select Year (jis saal ka paisa bacha hai)</option>
+                  {fyOptions.map((fy) => (
+                    <option key={fy} value={fy}>
+                      {fy}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-amber-700 pl-2 pt-1">
+                  Ye paisa pichle financial year se transfer kiya ja raha hai.
+                </p>
+              </div>
+            )}
 
             {/* Receipt Date */}
             <NeoInput
