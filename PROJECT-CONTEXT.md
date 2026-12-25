@@ -624,3 +624,40 @@ notepad PROJECT-CONTEXT.md
 ### ⏳ Kal Ka Plan (Pending)
 - [ ] **Auto-Calculate Carry Forward API:** Backend me ek naya API endpoint banana jo pichle saal ka `(Total Received - Total Spent)` calculate karke unspent balance nikaale.
 - [ ] **Frontend Auto-Fill:** Jab user New Fund Receipt form me Project, Source FY aur Carry Forward select kare, toh Amount field automatically us unspent balance se fill ho jaye.
+## ✅ Aaj Ka Kaam (31 Dec 2026)
+
+### Carry Forward Feature — Complete
+- [x] Backend API: `carry_forward_balance` — pichhle FY ka unspent balance calculate karta hai
+  - Formula: `Unspent = Total Received - Total Spent`
+  - `Available = Unspent - Already Carried Forward` (double count rokne ke liye)
+  - Endpoint: `GET /api/fund-receipts/carry-forward-balance/?project=X&source_financial_year=Y`
+  - Response: `total_received`, `total_spent`, `unspent_balance`, `already_carried_forward`, `available_to_carry_forward`
+- [x] Frontend API client: `getCarryForwardBalance()` in `lib/api/funds.ts`
+- [x] Frontend auto-fill: New Fund Receipt form me Carry Forward + Source FY select karte hi amount auto-fill
+- [x] UI: Green balance breakdown box (Received / Spent / Unspent / Already Carried / Available)
+- [x] Loading state: "⏳ Calculating unspent balance..." indicator
+
+### Next.js Memory Crash Fix (Permanent)
+- [x] `next.config.ts` — `turbopack.root` pinned to `import.meta.dirname`
+- [x] `experimental.turbopackMemoryEviction: "auto"` enabled
+- [x] `experimental.webpackMemoryOptimizations: true` enabled
+- [x] Webpack mode me `config.cache = { type: "memory" }` (filesystem cache band)
+- [x] `package.json` dev script: `node --max-old-space-size=4096`
+- [x] `frontend/dev-clean.ps1` script banaya — Node kill + `.next` delete + dev start (ek command me)
+- [x] Root cause samjha: poisoned `.next` cache + Turbopack root mismatch → PostCSS worker infinite respawn → OOM
+- [x] Fix: `.next` delete + orphaned node processes kill + Turbopack mode me wapas
+
+### pgAdmin Email Validation Fix
+- [x] `docker-compose.yml` — `PGADMIN_DEFAULT_EMAIL` ko `admin@pims.local` se valid domain (jaise `admin@pims.com`) me badla
+- [x] Root cause: pgAdmin ka email-validator `.local` ko special-use/reserved domain maanta hai aur reject karta hai
+
+### Git
+- [x] Commit `a445074`: "feat: carry forward auto-calculate API + frontend auto-fill + attendance test setup"
+- [x] 7 files changed, 203 insertions, 6 deletions
+- [x] Push to `senvivek805/Vivek_805_PIMS` (main branch)
+
+### ⏳ Kal Ka Plan (Pending)
+- [ ] **Attendance module test** — `/attendance` page kholo, employee + month select karo, weekend lock (Sat/Sun auto Holiday) aur leave balance auto-deduct (CL/EL attendance se) verify karo
+- [ ] **Carry Forward end-to-end test** — `/funds/new` pe Carry Forward select karke green box + auto-fill verify karo (agar abhi tak nahi kiya)
+- [ ] **Leave Balance Calculation Fix** — 29 Oct se pending: joining date pro-rata CL/EL, 20-day EL attendance condition
+- [ ] Service Completion ↔ UC Documents linking (19 Oct se pending)
