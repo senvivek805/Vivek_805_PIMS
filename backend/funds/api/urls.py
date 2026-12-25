@@ -17,6 +17,7 @@ urlpatterns = [
     # ============================================
     path('fund-receipts/', views.fund_receipt_list_create, name='fund-receipt-list-create'),
     path('fund-receipts/stats/', views.fund_receipt_stats, name='fund-receipt-stats'),
+    path('fund-receipts/carry-forward-balance/', views.carry_forward_balance, name='carry-forward-balance'),
     path('fund-receipts/by-project/<int:project_id>/', views.fund_receipts_by_project, name='fund-receipt-by-project'),
     path('fund-receipts/<int:pk>/', views.fund_receipt_detail, name='fund-receipt-detail'),
 

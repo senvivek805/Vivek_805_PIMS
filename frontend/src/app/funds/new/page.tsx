@@ -23,7 +23,9 @@ import {
 } from "lucide-react";
 import {
   createFundReceipt,
+  getCarryForwardBalance,
   FUND_TYPE_LABELS,
+  type CarryForwardBalance,
   type FundReceiptCreateUpdate,
   type FundType,
 } from "@/lib/api/funds";
@@ -44,6 +46,9 @@ export default function NewFundReceiptPage() {
   const [financialYear, setFinancialYear] = useState("2026-27");
   const [fundType, setFundType] = useState<FundType>("grant");
   const [sourceFy, setSourceFy] = useState(""); // <-- Naya State
+  // Carry Forward auto-calculate states
+  const [cfBalance, setCfBalance] = useState<CarryForwardBalance | null>(null);
+  const [cfLoading, setCfLoading] = useState(false);
   const [receiptDate, setReceiptDate] = useState("");
   const [receiptRef, setReceiptRef] = useState("");
   const [amount, setAmount] = useState("");
@@ -66,6 +71,43 @@ export default function NewFundReceiptPage() {
     }
     loadData();
   }, []);
+
+  // ============================================
+  // CARRY FORWARD — Auto-fetch balance & auto-fill amount
+  // ============================================
+
+  useEffect(() => {
+    async function fetchCarryForwardBalance() {
+      // Sirf tab chalay jab carry forward + project + sourceFy sab set hon
+      if (fundType !== "carry_forward" || !projectId || !sourceFy) {
+        setCfBalance(null);
+        return;
+      }
+
+      setCfLoading(true);
+      try {
+        const balance = await getCarryForwardBalance(
+          Number(projectId),
+          sourceFy
+        );
+        setCfBalance(balance);
+
+        // Amount auto-fill karo (agar available > 0 hai)
+        if (balance.available_to_carry_forward > 0) {
+          setAmount(String(balance.available_to_carry_forward));
+        } else {
+          setAmount("");
+        }
+      } catch (err: any) {
+        console.error("Carry forward balance fetch failed:", err);
+        setCfBalance(null);
+      } finally {
+        setCfLoading(false);
+      }
+    }
+
+    fetchCarryForwardBalance();
+  }, [fundType, projectId, sourceFy]);
 
   // ============================================
   // FY OPTIONS
@@ -317,6 +359,70 @@ export default function NewFundReceiptPage() {
                 <p className="text-[10px] text-amber-700 pl-2 pt-1">
                   Ye paisa pichle financial year se transfer kiya ja raha hai.
                 </p>
+              </div>
+            )}
+
+            {/* Carry Forward Balance Loading */}
+            {fundType === "carry_forward" && cfLoading && (
+              <div className="md:col-span-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-xs text-slate-600 font-medium">
+                  ⏳ Calculating unspent balance...
+                </p>
+              </div>
+            )}
+
+            {/* Carry Forward Balance Breakdown */}
+            {fundType === "carry_forward" && cfBalance && !cfLoading && (
+              <div className="md:col-span-2 p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                <p className="text-xs text-emerald-900 font-bold uppercase tracking-wide">
+                  Source FY Balance Breakdown
+                </p>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Total Received:</span>
+                    <span className="font-semibold text-slate-800">
+                      ₹{cfBalance.total_received.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Total Spent:</span>
+                    <span className="font-semibold text-red-700">
+                      ₹{cfBalance.total_spent.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Unspent:</span>
+                    <span className="font-semibold text-blue-700">
+                      ₹{cfBalance.unspent_balance.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  {cfBalance.already_carried_forward > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Already Carried:</span>
+                      <span className="font-semibold text-amber-700">
+                        ₹{cfBalance.already_carried_forward.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="pt-2 border-t border-emerald-200 flex justify-between items-center">
+                  <span className="text-xs font-bold text-emerald-900">
+                    Available to Carry Forward:
+                  </span>
+                  <span className="text-lg font-bold text-emerald-700">
+                    ₹{cfBalance.available_to_carry_forward.toLocaleString("en-IN")}
+                  </span>
+                </div>
+                {cfBalance.available_to_carry_forward > 0 && (
+                  <p className="text-[10px] text-emerald-700 pt-1">
+                    ✓ Amount field me auto-fill ho gaya hai. Aap manually edit bhi kar sakte hain.
+                  </p>
+                )}
+                {cfBalance.available_to_carry_forward === 0 && (
+                  <p className="text-[10px] text-amber-700 pt-1">
+                    ⚠️ Is source FY me koi unspent balance nahi hai.
+                  </p>
+                )}
               </div>
             )}
 

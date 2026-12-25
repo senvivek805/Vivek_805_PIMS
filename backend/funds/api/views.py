@@ -604,3 +604,65 @@ def project_uc_data(request, project_id):
         'fys': fys,
         'heads': result_heads
     })
+# ============================================
+# CARRY FORWARD BALANCE — Auto-Calculate
+# ============================================
+
+@api_view(['GET'])
+def carry_forward_balance(request):
+    """
+    GET /api/fund-receipts/carry-forward-balance/?project=5&source_financial_year=2025-26
+
+    Pichle FY ka unspent balance calculate karta hai:
+      Unspent = Total Received - Total Spent
+      Available = Unspent - (already carried forward)
+
+    Frontend "New Fund Receipt" form me auto-fill ke liye use hoga.
+    """
+    project_id = request.query_params.get('project')
+    source_fy = request.query_params.get('source_financial_year')
+
+    if not project_id or not source_fy:
+        return Response(
+            {'detail': 'project aur source_financial_year dono query params zaroori hain.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # 1. Source FY me total received
+    receipts = FundReceipt.objects.filter(
+        project_id=project_id,
+        financial_year=source_fy,
+        is_deleted=False,
+    )
+    total_received = receipts.aggregate(
+        total=Sum('amount_received')
+    )['total'] or 0
+
+    # 2. Source FY me total spent (FundBreakup.spent_amount — jo Form 5 se auto-update hota hai)
+    total_spent = FundBreakup.objects.filter(
+        fund_receipt__project_id=project_id,
+        fund_receipt__financial_year=source_fy,
+        fund_receipt__is_deleted=False,
+        is_deleted=False,
+    ).aggregate(total=Sum('spent_amount'))['total'] or 0
+
+    # 3. Is source FY se pehle se kitna carry forward ho chuka hai (double count rokne ke liye)
+    already_carried = FundReceipt.objects.filter(
+        project_id=project_id,
+        fund_type='carry_forward',
+        source_financial_year=source_fy,
+        is_deleted=False,
+    ).aggregate(total=Sum('amount_received'))['total'] or 0
+
+    unspent = float(total_received) - float(total_spent)
+    available = unspent - float(already_carried)
+
+    return Response({
+        'project': int(project_id),
+        'source_financial_year': source_fy,
+        'total_received': float(total_received),
+        'total_spent': float(total_spent),
+        'unspent_balance': unspent,
+        'already_carried_forward': float(already_carried),
+        'available_to_carry_forward': max(available, 0.0),
+    })

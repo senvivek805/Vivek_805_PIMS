@@ -416,3 +416,30 @@ export async function getBudgetOverview(
     `${API_BASE_URL}/budget/overview/?${query.toString()}`
   );
 }
+// ============================================
+// CARRY FORWARD BALANCE (Auto-Calculate)
+// ============================================
+
+export interface CarryForwardBalance {
+  project: number;
+  source_financial_year: string;
+  total_received: number;
+  total_spent: number;
+  unspent_balance: number;
+  already_carried_forward: number;
+  available_to_carry_forward: number;
+}
+
+export async function getCarryForwardBalance(
+  projectId: number,
+  sourceFy: string
+): Promise<CarryForwardBalance> {
+  const query = new URLSearchParams();
+  query.append("project", String(projectId));
+  query.append("source_financial_year", sourceFy);
+  query.append("format", "json");
+
+  return fetchWithCsrf<CarryForwardBalance>(
+    `${API_BASE_URL}/fund-receipts/carry-forward-balance/?${query.toString()}`
+  );
+}
