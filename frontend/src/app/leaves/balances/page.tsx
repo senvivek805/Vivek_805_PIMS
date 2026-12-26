@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import AppLayout from "@/components/layout/AppLayout";
 import { getLeaveBalances, LeaveBalance } from "@/lib/api/leaves";
-import { Loader2, CalendarDays, AlertCircle, RefreshCw } from "lucide-react";
+import { Loader2, CalendarDays, AlertCircle, RefreshCw, ArrowLeft } from "lucide-react";
 
 export default function LeaveBalancesPage() {
+  const router = useRouter();
   const [balances, setBalances] = useState<LeaveBalance[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -13,7 +16,6 @@ export default function LeaveBalancesPage() {
     try {
       setLoading(true);
       setError("");
-      // Backend automatically current user ka balance calculate karke bhejta hai
       const res = await getLeaveBalances();
       setBalances(res.results || []);
     } catch (err: any) {
@@ -29,30 +31,42 @@ export default function LeaveBalancesPage() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#e0e5ec]">
-        <div className="flex flex-col items-center gap-4">
-          <Loader2 className="h-10 w-10 animate-spin text-blue-600" />
-          <p className="text-slate-500 font-medium">Calculating balances...</p>
+      <AppLayout>
+        <div className="flex h-[60vh] items-center justify-center">
+          <div className="flex flex-col items-center gap-4">
+            <Loader2 className="h-10 w-10 animate-spin text-blue-600" />
+            <p className="text-slate-500 font-medium">Calculating balances...</p>
+          </div>
         </div>
-      </div>
+      </AppLayout>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#e0e5ec] p-6 lg:p-8">
-      <div className="max-w-7xl mx-auto space-y-8">
-        
+    <AppLayout>
+      <div className="max-w-7xl mx-auto space-y-8 pb-10">
+
         {/* Header */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-800 tracking-tight">
-              My Leave Balances
-            </h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Track your accrued and used leaves for the current year
-            </p>
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => router.back()}
+              className="p-2.5 rounded-xl bg-[#e0e5ec] text-slate-600 hover:text-slate-800 transition-all active:scale-95"
+              style={{ boxShadow: "4px 4px 8px #b8bcc2, -4px -4px 8px #ffffff" }}
+              title="Go Back"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            <div>
+              <h1 className="text-2xl font-bold text-slate-800 tracking-tight">
+                My Leave Balances
+              </h1>
+              <p className="text-sm text-slate-500 mt-1">
+                Track your accrued and used leaves for the current year
+              </p>
+            </div>
           </div>
-          
+
           <button
             onClick={fetchBalances}
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 bg-[#e0e5ec] transition-all hover:scale-105 active:scale-95"
@@ -91,7 +105,7 @@ export default function LeaveBalancesPage() {
                     {bal.year_start_date} to {bal.year_end_date}
                   </p>
                 </div>
-                <div 
+                <div
                   className="h-12 w-12 rounded-2xl flex items-center justify-center bg-[#e0e5ec]"
                   style={{ boxShadow: "inset 4px 4px 8px #b8bcc2, inset -4px -4px 8px #ffffff" }}
                 >
@@ -119,8 +133,10 @@ export default function LeaveBalancesPage() {
           ))}
 
           {balances.length === 0 && !error && (
-            <div className="col-span-full py-16 text-center rounded-3xl bg-[#e0e5ec]"
-                 style={{ boxShadow: "inset 4px 4px 8px #b8bcc2, inset -4px -4px 8px #ffffff" }}>
+            <div
+              className="col-span-full py-16 text-center rounded-3xl bg-[#e0e5ec]"
+              style={{ boxShadow: "inset 4px 4px 8px #b8bcc2, inset -4px -4px 8px #ffffff" }}
+            >
               <CalendarDays className="h-12 w-12 text-slate-400 mx-auto mb-3" />
               <p className="text-slate-500 font-medium">No leave balances found.</p>
               <p className="text-sm text-slate-400 mt-1">Apply for a leave to generate balance records.</p>
@@ -128,6 +144,6 @@ export default function LeaveBalancesPage() {
           )}
         </div>
       </div>
-    </div>
+    </AppLayout>
   );
 }

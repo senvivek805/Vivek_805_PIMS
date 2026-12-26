@@ -1,4 +1,4 @@
-from django.db.models import Sum
+from django.db.models import Sum, F, DecimalField, ExpressionWrapper
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -20,32 +20,66 @@ from .serializers import (
 
 
 # ============================================
+# HELPER — Total Amount Expression (New + CF)
+# ============================================
+
+def _total_amount_expr():
+    return ExpressionWrapper(
+        F('amount_received') + F('carry_forward_amount'),
+        output_field=DecimalField(max_digits=15, decimal_places=2)
+    )
+
+
+# ============================================
 # BUDGET CATEGORIES
 # ============================================
 
 @api_view(['GET'])
 def budget_category_list(request):
-    """Saari budget categories."""
     categories = BudgetCategory.objects.filter(is_deleted=False).order_by('order')
     serializer = BudgetCategorySerializer(categories, many=True)
     return Response(serializer.data)
 
 
 # ============================================
-# BUDGET HEADS
+# BUDGET HEADS — GET + POST
 # ============================================
 
-@api_view(['GET'])
+@api_view(['GET', 'POST'])
 def budget_head_list(request):
-    """Saare budget heads."""
-    category_id = request.query_params.get('category')
-    heads = BudgetHead.objects.filter(is_deleted=False, is_active=True)
-    if category_id:
-        heads = heads.filter(category_id=category_id)
-    heads = heads.select_related('category').order_by('category__order', 'order')
+    if request.method == 'GET':
+        category_id = request.query_params.get('category')
+        heads = BudgetHead.objects.filter(is_deleted=False, is_active=True)
+        if category_id:
+            heads = heads.filter(category_id=category_id)
+        heads = heads.select_related('category').order_by('category__order', 'order')
 
-    serializer = BudgetHeadSerializer(heads, many=True)
-    return Response(serializer.data)
+        serializer = BudgetHeadSerializer(heads, many=True)
+        return Response(serializer.data)
+
+    elif request.method == 'POST':
+        data = request.data.copy()
+
+        if not data.get('category') and data.get('category_code'):
+            try:
+                cat = BudgetCategory.objects.get(
+                    code=data['category_code'], is_deleted=False
+                )
+                data['category'] = cat.id
+            except BudgetCategory.DoesNotExist:
+                return Response(
+                    {'category_code': 'Invalid category code.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        serializer = BudgetHeadSerializer(data=data)
+        if serializer.is_valid():
+            head = serializer.save()
+            if request.user.is_authenticated:
+                head.created_by = request.user
+                head.save()
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 # ============================================
@@ -78,7 +112,8 @@ def fund_receipt_list_create(request):
             )
 
         receipts = receipts.order_by('-receipt_date', '-created_at')
-        total = receipts.aggregate(total=Sum('amount_received'))['total'] or 0
+
+        total = receipts.aggregate(total=Sum(_total_amount_expr()))['total'] or 0
 
         serializer = FundReceiptListSerializer(receipts, many=True)
         return Response({
@@ -127,7 +162,6 @@ def fund_receipt_detail(request, pk):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     elif request.method == 'DELETE':
-        # Check karo breakup hai ya nahi
         if receipt.breakups.filter(is_deleted=False).exists():
             return Response(
                 {'detail': 'Pehle saare breakups delete karo.'},
@@ -144,16 +178,17 @@ def fund_receipt_detail(request, pk):
 @api_view(['GET'])
 def fund_receipt_stats(request):
     receipts = FundReceipt.objects.filter(is_deleted=False)
-    total_amount = receipts.aggregate(total=Sum('amount_received'))['total'] or 0
+
+    total_amount = receipts.aggregate(total=Sum(_total_amount_expr()))['total'] or 0
 
     fy_wise = list(
         receipts.values('financial_year')
-        .annotate(total=Sum('amount_received'))
+        .annotate(total=Sum(_total_amount_expr()))
         .order_by('-financial_year')
     )
     type_wise = list(
         receipts.values('fund_type')
-        .annotate(total=Sum('amount_received'))
+        .annotate(total=Sum(_total_amount_expr()))
         .order_by('-total')
     )
 
@@ -182,7 +217,7 @@ def fund_receipts_by_project(request, project_id):
         project=project, is_deleted=False
     ).order_by('-receipt_date')
 
-    total = receipts.aggregate(total=Sum('amount_received'))['total'] or 0
+    total = receipts.aggregate(total=Sum(_total_amount_expr()))['total'] or 0
 
     serializer = FundReceiptListSerializer(receipts, many=True)
     return Response({
@@ -203,10 +238,6 @@ def fund_receipts_by_project(request, project_id):
 
 @api_view(['GET', 'POST'])
 def fund_breakup_list_create(request):
-    """
-    GET  → Saare breakups (filter by receipt)
-    POST → Naya breakup create
-    """
     if request.method == 'GET':
         receipt_id = request.query_params.get('fund_receipt')
         breakups = FundBreakup.objects.filter(is_deleted=False)
@@ -225,7 +256,6 @@ def fund_breakup_list_create(request):
         serializer = FundBreakupCreateSerializer(data=request.data)
         if serializer.is_valid():
             breakup = serializer.save()
-            # Auto-fill category from budget_head
             breakup.category = breakup.budget_head.category
             if request.user.is_authenticated:
                 breakup.created_by = request.user
@@ -267,41 +297,37 @@ def fund_breakup_detail(request, pk):
 
 
 # ============================================
-# FUND BREAKUP — BULK SAVE (for the UI)
+# FUND BREAKUP — BULK SAVE
 # ============================================
 
 @api_view(['POST'])
 def fund_breakup_bulk_save(request, receipt_id):
-    """
-    Ek saath multiple breakups save karo (replace all).
-    Body: {"breakups": [{"budget_head": 1, "amount": 2000000, "remarks": ""}, ...]}
-    """
     receipt = get_object_or_404(FundReceipt, pk=receipt_id, is_deleted=False)
 
     breakups_data = request.data.get('breakups', [])
 
-    # Validate total
     total_new = sum(float(b.get('amount', 0)) for b in breakups_data)
 
-    if total_new > float(receipt.amount_received):
+    receipt_total = float(receipt.amount_received or 0) + float(
+        receipt.carry_forward_amount or 0
+    )
+
+    if total_new > receipt_total:
         return Response(
             {
                 'detail': f'Total breakup receipt amount se zyada hai. '
-                          f'Receipt: ₹{receipt.amount_received}, '
-                          f'Aapka total: ₹{total_new}'
+                          f'Receipt: ₹{receipt_total:,.2f}, '
+                          f'Aapka total: ₹{total_new:,.2f}'
             },
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # Delete existing breakups (soft)
     receipt.breakups.filter(is_deleted=False).update(is_deleted=True)
 
-    # Create new — but preserve spent_amount if budget_head same
     created = []
     for item in breakups_data:
         budget_head = get_object_or_404(BudgetHead, pk=item['budget_head'])
 
-        # Preserve spent_amount from previous breakup (if same budget_head)
         previous_spent = FundBreakup.objects.filter(
             fund_receipt=receipt,
             budget_head=budget_head,
@@ -313,7 +339,7 @@ def fund_breakup_bulk_save(request, receipt_id):
             category=budget_head.category,
             budget_head=budget_head,
             amount=item['amount'],
-            spent_amount=previous_spent,   # ← YE ADD KARO
+            spent_amount=previous_spent,
             remarks=item.get('remarks', ''),
             created_by=request.user if request.user.is_authenticated else None,
         )
@@ -322,26 +348,21 @@ def fund_breakup_bulk_save(request, receipt_id):
     return Response({
         'message': f'{len(created)} breakups save ho gaye.',
         'total': total_new,
-        'receipt_total': float(receipt.amount_received),
-        'remaining': float(receipt.amount_received) - total_new,
+        'receipt_total': receipt_total,
+        'remaining': receipt_total - total_new,
         'results': FundBreakupListSerializer(created, many=True).data,
     })
 
 
 # ============================================
-# BUDGET OVERVIEW — FY-wise & Project-wise
+# BUDGET OVERVIEW — FY-wise & Project-wise (WITH NEW + CF BREAKDOWN)
 # ============================================
 
 @api_view(['GET'])
 def budget_overview(request):
-    """
-    Budget overview — FY-wise, Project-wise summary.
-    All FundBreakups ka aggregate with spent & balance.
-    """
-    fy = request.query_params.get('fy')  # e.g., '2024-25'
+    fy = request.query_params.get('fy')
     project_id = request.query_params.get('project')
 
-    # Base queryset
     receipts = FundReceipt.objects.filter(is_deleted=False)
 
     if fy:
@@ -351,6 +372,7 @@ def budget_overview(request):
 
     # FY-wise summary
     fy_wise = []
+    fy_wise_new_cf = []
     all_fys = (
         FundReceipt.objects.filter(is_deleted=False)
         .values_list('financial_year', flat=True)
@@ -364,7 +386,14 @@ def budget_overview(request):
             continue
 
         received = fy_receipts.aggregate(
+            total=Sum(_total_amount_expr())
+        )['total'] or 0
+
+        fy_new = fy_receipts.aggregate(
             total=Sum('amount_received')
+        )['total'] or 0
+        fy_cf = fy_receipts.aggregate(
+            total=Sum('carry_forward_amount')
         )['total'] or 0
 
         breakups = FundBreakup.objects.filter(
@@ -381,6 +410,14 @@ def budget_overview(request):
             'allocated': float(allocated),
             'spent': float(spent),
             'balance': float(allocated) - float(spent),
+        })
+
+        # ✅ FY-wise New vs CF
+        fy_wise_new_cf.append({
+            'fy': fy_item,
+            'new_received': float(fy_new),
+            'carry_forward': float(fy_cf),
+            'total_received': float(fy_new) + float(fy_cf),
         })
 
     # Head-wise summary
@@ -427,7 +464,7 @@ def budget_overview(request):
         proj = proj_receipts.first().project
 
         received = proj_receipts.aggregate(
-            total=Sum('amount_received')
+            total=Sum(_total_amount_expr())
         )['total'] or 0
 
         breakups = FundBreakup.objects.filter(
@@ -450,7 +487,15 @@ def budget_overview(request):
 
     # Totals
     total_received = receipts.aggregate(
+        total=Sum(_total_amount_expr())
+    )['total'] or 0
+
+    total_new_received = receipts.aggregate(
         total=Sum('amount_received')
+    )['total'] or 0
+
+    total_carry_forward = receipts.aggregate(
+        total=Sum('carry_forward_amount')
     )['total'] or 0
 
     total_breakups = FundBreakup.objects.filter(
@@ -465,11 +510,14 @@ def budget_overview(request):
     return Response({
         'summary': {
             'total_received': float(total_received),
+            'total_new_received': float(total_new_received),      # ✅ NEW
+            'total_carry_forward': float(total_carry_forward),    # ✅ NEW
             'total_allocated': float(total_allocated),
             'total_spent': float(total_spent),
             'total_balance': float(total_allocated) - float(total_spent),
         },
         'fy_wise': fy_wise,
+        'fy_wise_new_cf': fy_wise_new_cf,                         # ✅ NEW
         'head_wise': head_wise,
         'project_wise': project_wise,
         'available_fys': list(all_fys),
@@ -487,39 +535,35 @@ def project_uc_data(request, project_id):
     except Project.DoesNotExist:
         return Response({'error': 'Project not found'}, status=404)
 
-    # 1. Get all FYs for this project
     fys = list(FundReceipt.objects.filter(
         project=project, is_deleted=False
     ).values_list('financial_year', flat=True).distinct().order_by('financial_year'))
 
-    # 2. Get Sanctioned Amounts per Head
     sanctioned_heads = ProjectSanctionedHead.objects.filter(project=project, is_deleted=False)
     sanctioned_map = {sh.budget_head_id: float(sh.sanctioned_amount) for sh in sanctioned_heads}
 
-    # 3. Get breakups
     breakups = FundBreakup.objects.filter(
-        fund_receipt__project=project, 
+        fund_receipt__project=project,
         is_deleted=False
     ).select_related('budget_head', 'budget_head__category', 'fund_receipt')
-    
+
     head_ids = set(sanctioned_map.keys())
     for b in breakups:
         if b.budget_head:
             head_ids.add(b.budget_head_id)
-            
+
     heads_dict = {}
-    
-    # Initialize heads
+
     for head_id in head_ids:
         try:
             head = BudgetHead.objects.get(id=head_id)
         except BudgetHead.DoesNotExist:
             continue
-            
+
         head_name_lower = head.name.lower()
         is_non_recurring = 'equipment' in head_name_lower or 'machinery' in head_name_lower
         category = 'Non-Recurring' if is_non_recurring else 'Recurring'
-        
+
         heads_dict[head_id] = {
             'head_id': head.id,
             'head_name': head.name,
@@ -528,34 +572,31 @@ def project_uc_data(request, project_id):
             'fys': {}
         }
 
-    # Populate breakups
     for b in breakups:
         if not b.budget_head:
             continue
         head_id = b.budget_head_id
         if head_id not in heads_dict:
             continue
-            
+
         fy = b.fund_receipt.financial_year
         if fy not in heads_dict[head_id]['fys']:
             heads_dict[head_id]['fys'][fy] = {'allocated': 0, 'spent': 0}
-            
+
         heads_dict[head_id]['fys'][fy]['allocated'] += float(b.amount)
 
-    # Fallback: If total_sanctioned is 0, use the allocated amount from breakups
     for head_id, data in heads_dict.items():
         if data['total_sanctioned'] == 0:
             total_alloc = sum(fy['allocated'] for fy in data['fys'].values())
             data['total_sanctioned'] = total_alloc
 
-    # 4. Calculate Spent (from BillEntry)
     bills = BillEntry.objects.filter(
         project=project,
         status__in=['approved', 'paid'],
         is_deleted=False,
         budget_head__isnull=False
     )
-    
+
     for bill in bills:
         head_id = bill.budget_head.id
         if head_id in heads_dict:
@@ -563,12 +604,11 @@ def project_uc_data(request, project_id):
             month = bill.bill_date.month
             fy_start = year if month >= 4 else year - 1
             fy_str = f"{fy_start}-{str(fy_start + 1)[-2:]}"
-            
+
             if fy_str in heads_dict[head_id]['fys']:
                 gross = float(bill.bill_amount) + float(bill.cgst_amount) + float(bill.sgst_amount) + float(bill.igst_amount) + float(bill.other_charges)
                 heads_dict[head_id]['fys'][fy_str]['spent'] += gross
 
-    # 5. Format Response
     result_heads = []
     for head_id, data in heads_dict.items():
         fy_data = []
@@ -581,7 +621,7 @@ def project_uc_data(request, project_id):
                 'spent': spent,
                 'balance': alloc - spent
             })
-            
+
         result_heads.append({
             'head_id': head_id,
             'head_name': data['head_name'],
@@ -604,21 +644,14 @@ def project_uc_data(request, project_id):
         'fys': fys,
         'heads': result_heads
     })
+
+
 # ============================================
 # CARRY FORWARD BALANCE — Auto-Calculate
 # ============================================
 
 @api_view(['GET'])
 def carry_forward_balance(request):
-    """
-    GET /api/fund-receipts/carry-forward-balance/?project=5&source_financial_year=2025-26
-
-    Pichle FY ka unspent balance calculate karta hai:
-      Unspent = Total Received - Total Spent
-      Available = Unspent - (already carried forward)
-
-    Frontend "New Fund Receipt" form me auto-fill ke liye use hoga.
-    """
     project_id = request.query_params.get('project')
     source_fy = request.query_params.get('source_financial_year')
 
@@ -628,34 +661,49 @@ def carry_forward_balance(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # 1. Source FY me total received
     receipts = FundReceipt.objects.filter(
         project_id=project_id,
         financial_year=source_fy,
         is_deleted=False,
     )
+
     total_received = receipts.aggregate(
-        total=Sum('amount_received')
+        total=Sum(_total_amount_expr())
     )['total'] or 0
 
-    # 2. Source FY me total spent (FundBreakup.spent_amount — jo Form 5 se auto-update hota hai)
-    total_spent = FundBreakup.objects.filter(
+    breakups_qs = FundBreakup.objects.filter(
         fund_receipt__project_id=project_id,
         fund_receipt__financial_year=source_fy,
         fund_receipt__is_deleted=False,
         is_deleted=False,
-    ).aggregate(total=Sum('spent_amount'))['total'] or 0
+    ).select_related('budget_head', 'budget_head__category')
 
-    # 3. Is source FY se pehle se kitna carry forward ho chuka hai (double count rokne ke liye)
+    total_spent = breakups_qs.aggregate(
+        total=Sum('spent_amount')
+    )['total'] or 0
+
     already_carried = FundReceipt.objects.filter(
         project_id=project_id,
         fund_type='carry_forward',
         source_financial_year=source_fy,
         is_deleted=False,
-    ).aggregate(total=Sum('amount_received'))['total'] or 0
+    ).aggregate(total=Sum(_total_amount_expr()))['total'] or 0
 
     unspent = float(total_received) - float(total_spent)
     available = unspent - float(already_carried)
+
+    head_wise = []
+    for b in breakups_qs:
+        head_wise.append({
+            'budget_head': b.budget_head_id,
+            'budget_head_name': b.budget_head.name,
+            'budget_head_code': b.budget_head.code,
+            'category_name': b.budget_head.category.name,
+            'category_code': b.budget_head.category.code,
+            'allocated': float(b.amount or 0),
+            'spent': float(b.spent_amount or 0),
+            'balance': float(b.amount or 0) - float(b.spent_amount or 0),
+        })
 
     return Response({
         'project': int(project_id),
@@ -665,4 +713,5 @@ def carry_forward_balance(request):
         'unspent_balance': unspent,
         'already_carried_forward': float(already_carried),
         'available_to_carry_forward': max(available, 0.0),
+        'head_wise': head_wise,
     })

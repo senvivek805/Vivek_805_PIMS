@@ -26,20 +26,20 @@ import {
   Package,
   Wallet,
   Pencil,
+  History,
 } from "lucide-react";
 import {
   getFundReceipt,
   getBudgetHeads,
   bulkSaveBreakups,
+  getCarryForwardBalance,
+  updateFundReceipt,
   formatCurrency,
   type FundReceipt,
   type BudgetHead,
   type BulkSaveBreakupItem,
+  type CarryForwardHeadWise,
 } from "@/lib/api/funds";
-
-// ============================================
-// ROW TYPE
-// ============================================
 
 interface BreakupRow {
   id: string;
@@ -47,6 +47,8 @@ interface BreakupRow {
   amount: string;
   spent_amount: number;
   remarks: string;
+  isCarryForwardRow?: boolean;
+  cfBalance?: number;
 }
 
 function generateRowId() {
@@ -58,15 +60,19 @@ export default function BreakupPage() {
   const params = useParams();
   const receiptId = Number(params.id);
 
-  // States
   const [receipt, setReceipt] = useState<FundReceipt | null>(null);
   const [budgetHeads, setBudgetHeads] = useState<BudgetHead[]>([]);
+  const [cfHeads, setCfHeads] = useState<CarryForwardHeadWise[]>([]);
   const [rows, setRows] = useState<BreakupRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [isEditing, setIsEditing] = useState(false);
+  const [isEditing, setIsEditing] = useState(true);
+
+  // ✅ Editable amounts
+  const [carryForwardAmount, setCarryForwardAmount] = useState("");
+  const [newAmount, setNewAmount] = useState("");
 
   // ============================================
   // LOAD
@@ -87,7 +93,36 @@ export default function BreakupPage() {
         setReceipt(receiptData);
         setBudgetHeads(headsData);
 
-        // Initialize rows from existing breakups
+        // Amounts pre-fill
+        const cfAmt =
+          parseFloat(String(receiptData.carry_forward_amount || 0)) || 0;
+        const newAmt =
+          parseFloat(String(receiptData.amount_received || 0)) || 0;
+        setCarryForwardAmount(String(cfAmt || ""));
+        setNewAmount(String(newAmt || ""));
+
+        const isCFReceipt =
+          receiptData.fund_type === "carry_forward" || cfAmt > 0;
+
+        let cfHeadwise: CarryForwardHeadWise[] = [];
+        if (
+          isCFReceipt &&
+          receiptData.source_financial_year &&
+          receiptData.project
+        ) {
+          try {
+            const cfBal = await getCarryForwardBalance(
+              Number(receiptData.project),
+              receiptData.source_financial_year
+            );
+            cfHeadwise = cfBal.head_wise || [];
+            setCfHeads(cfHeadwise);
+          } catch (e) {
+            console.error("CF head-wise fetch failed:", e);
+          }
+        }
+
+        // Rows load ya prefill
         if (receiptData.breakups && receiptData.breakups.length > 0) {
           setRows(
             receiptData.breakups.map((b: any) => ({
@@ -96,18 +131,33 @@ export default function BreakupPage() {
               amount: String(b.amount),
               spent_amount: parseFloat(String(b.spent_amount || 0)),
               remarks: b.remarks || "",
+              isCarryForwardRow: false,
             }))
           );
         } else {
-          setRows([
-            {
-              id: generateRowId(),
-              budget_head_id: "",
-              amount: "",
-              spent_amount: 0,
-              remarks: "",
-            },
-          ]);
+          const prefillRows: BreakupRow[] = [];
+          if (isCFReceipt && cfHeadwise.length > 0) {
+            cfHeadwise.forEach((h) => {
+              prefillRows.push({
+                id: `cf-${h.budget_head}`,
+                budget_head_id: h.budget_head,
+                amount: String(h.balance),
+                spent_amount: 0,
+                remarks: `Carry forward from ${receiptData.source_financial_year}`,
+                isCarryForwardRow: true,
+                cfBalance: h.balance,
+              });
+            });
+          }
+          prefillRows.push({
+            id: generateRowId(),
+            budget_head_id: "",
+            amount: "",
+            spent_amount: 0,
+            remarks: "",
+            isCarryForwardRow: false,
+          });
+          setRows(prefillRows);
         }
       } catch (err: any) {
         setError(err.message || "Failed to load data");
@@ -119,12 +169,13 @@ export default function BreakupPage() {
   }, [receiptId]);
 
   // ============================================
-  // COMPUTED VALUES
+  // COMPUTED
   // ============================================
 
-  const totalReceived = receipt
-    ? parseFloat(String(receipt.amount_received))
-    : 0;
+  const cfNum = parseFloat(carryForwardAmount) || 0;
+  const newNum = parseFloat(newAmount) || 0;
+  const totalReceived = cfNum + newNum;
+  const hasCarryForward = cfNum > 0;
 
   const totalAllocated = useMemo(() => {
     return rows.reduce((sum, row) => {
@@ -134,9 +185,7 @@ export default function BreakupPage() {
   }, [rows]);
 
   const totalSpent = useMemo(() => {
-    return rows.reduce((sum, row) => {
-      return sum + (row.spent_amount || 0);
-    }, 0);
+    return rows.reduce((sum, row) => sum + (row.spent_amount || 0), 0);
   }, [rows]);
 
   const totalBalance = totalAllocated - totalSpent;
@@ -159,11 +208,17 @@ export default function BreakupPage() {
         amount: "",
         spent_amount: 0,
         remarks: "",
+        isCarryForwardRow: false,
       },
     ]);
   }
 
   function removeRow(id: string) {
+    const row = rows.find((r) => r.id === id);
+    if (row?.isCarryForwardRow) {
+      updateRow(id, "amount", "0");
+      return;
+    }
     if (rows.length === 1) {
       alert("At least one row is required.");
       return;
@@ -173,6 +228,32 @@ export default function BreakupPage() {
 
   function updateRow(id: string, field: keyof BreakupRow, value: any) {
     setRows(rows.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
+  }
+
+  // Head select karne par CF balance auto-fill
+  function handleHeadChange(rowId: string, headId: number | "") {
+    const cfHead = cfHeads.find((h) => h.budget_head === Number(headId));
+    setRows(
+      rows.map((r) => {
+        if (r.id !== rowId) return r;
+        return {
+          ...r,
+          budget_head_id: headId,
+          amount:
+            cfHead && !parseFloat(r.amount)
+              ? String(cfHead.balance)
+              : r.amount,
+          cfBalance: cfHead?.balance,
+        };
+      })
+    );
+  }
+
+  function isHeadAlreadySelected(headId: number, currentRowId: string) {
+    return rows.some(
+      (r) =>
+        r.id !== currentRowId && Number(r.budget_head_id) === Number(headId)
+    );
   }
 
   // ============================================
@@ -192,6 +273,13 @@ export default function BreakupPage() {
       return;
     }
 
+    const headIds = validRows.map((r) => Number(r.budget_head_id));
+    const uniqueHeadIds = new Set(headIds);
+    if (headIds.length !== uniqueHeadIds.size) {
+      setError("Same budget head ek se zyada baar select nahi kar sakte.");
+      return;
+    }
+
     if (!isFullyAllocated) {
       if (remaining > 0) {
         setError(
@@ -207,6 +295,21 @@ export default function BreakupPage() {
 
     setSaving(true);
     try {
+      // ✅ Pehle receipt amounts update karo (agar change hue hain)
+      if (receipt) {
+        const origCF =
+          parseFloat(String(receipt.carry_forward_amount || 0)) || 0;
+        const origNew = parseFloat(String(receipt.amount_received || 0)) || 0;
+
+        if (origCF !== cfNum || origNew !== newNum) {
+          await updateFundReceipt(receiptId, {
+            amount_received: newNum,
+            carry_forward_amount: cfNum,
+          });
+        }
+      }
+
+      // Phir breakups save karo
       const payload: BulkSaveBreakupItem[] = validRows.map((r) => ({
         budget_head: Number(r.budget_head_id),
         amount: parseFloat(r.amount),
@@ -226,7 +329,7 @@ export default function BreakupPage() {
   }
 
   // ============================================
-  // GROUP HEADS BY CATEGORY
+  // GROUP HEADS
   // ============================================
 
   const groupedHeads = useMemo(() => {
@@ -332,12 +435,91 @@ export default function BreakupPage() {
                 <NeoBadge variant="primary" size="md">
                   📅 FY {receipt?.financial_year}
                 </NeoBadge>
+                {hasCarryForward && (
+                  <NeoBadge variant="warning" size="md">
+                    🔄 Includes Carry Forward
+                  </NeoBadge>
+                )}
               </div>
               <h1 className="text-2xl font-bold text-slate-800 mb-1">
                 Budget Breakup
               </h1>
               <p className="text-sm text-slate-500">
                 Allocate funds to different budget heads
+              </p>
+            </div>
+          </div>
+        </NeoCard>
+
+        {/* ✅ AMOUNTS — CF + New (editable) */}
+        <NeoCard>
+          <div className="mb-4">
+            <h2 className="text-lg font-bold text-slate-800 mb-1">
+              Fund Amounts
+            </h2>
+            <p className="text-xs text-slate-500">
+              Total available fund = Carry Forward + New Amount. Change the amounts if needed before allocation.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* Carry Forward Amount */}
+            <div className="space-y-1.5">
+              <label className="text-amber-800 font-bold text-xs pl-2 flex items-center gap-1.5">
+                <History className="h-3.5 w-3.5" />
+                Carry Forward Amount (₹)
+              </label>
+              <input
+                type="number"
+                placeholder="0"
+                value={carryForwardAmount}
+                onChange={(e) => setCarryForwardAmount(e.target.value)}
+                className="w-full h-11 px-4 rounded-xl bg-white text-sm text-slate-700 border border-amber-300 outline-none"
+              />
+              {cfHeads.length > 0 && (
+                <p className="text-[10px] text-amber-700 pl-2">
+                  Source FY heads: {cfHeads.length} (suggested ₹
+                  {cfHeads
+                    .reduce((s, h) => s + h.balance, 0)
+                    .toLocaleString("en-IN")}
+                  )
+                </p>
+              )}
+            </div>
+
+            {/* New Amount */}
+            <div className="space-y-1.5">
+              <label className="text-slate-700 font-medium text-xs pl-2">
+                New Amount Received (₹)
+              </label>
+              <input
+                type="number"
+                placeholder="0"
+                value={newAmount}
+                onChange={(e) => setNewAmount(e.target.value)}
+                className="w-full h-11 px-4 rounded-xl bg-[#e0e5ec] text-sm text-slate-700 border-0 outline-none"
+                style={{
+                  boxShadow:
+                    "inset 3px 3px 6px #b8bcc2, inset -3px -3px 6px #ffffff",
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Total */}
+          <div className="mt-4 p-4 rounded-xl bg-indigo-50 border-2 border-indigo-300">
+            <div className="flex justify-between items-center">
+              <div>
+                <p className="text-xs font-bold text-indigo-900 uppercase tracking-wide">
+                  Total Fund (CF + New)
+                </p>
+                <p className="text-[10px] text-indigo-700 mt-0.5">
+                  ₹{cfNum.toLocaleString("en-IN")} + ₹
+                  {newNum.toLocaleString("en-IN")}
+                </p>
+              </div>
+              <p className="text-2xl font-bold text-indigo-800">
+                ₹{totalReceived.toLocaleString("en-IN")}
               </p>
             </div>
           </div>
@@ -358,12 +540,18 @@ export default function BreakupPage() {
               <div className="flex items-center gap-2 mb-2">
                 <IndianRupee className="h-4 w-4 text-blue-600" />
                 <p className="text-[10px] font-bold text-slate-500 uppercase">
-                  Received
+                  {hasCarryForward ? "Total Received" : "Received"}
                 </p>
               </div>
               <p className="text-xl font-bold text-slate-800">
                 {formatCurrency(totalReceived)}
               </p>
+              {hasCarryForward && (
+                <p className="text-[10px] text-slate-500 mt-1">
+                  New: {formatCurrency(newNum)} + CF:{" "}
+                  {formatCurrency(cfNum)}
+                </p>
+              )}
             </div>
 
             {/* Allocated */}
@@ -526,6 +714,26 @@ export default function BreakupPage() {
           </NeoCard>
         )}
 
+        {/* CF Info Banner */}
+        {hasCarryForward && cfHeads.length > 0 && (
+          <NeoCard padding="sm">
+            <div className="flex items-start gap-3 p-3 rounded-xl bg-amber-50 border border-amber-200">
+              <History className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-900">
+                <p className="font-bold mb-1">
+                  Carry Forward from FY {receipt?.source_financial_year}
+                </p>
+                <p className="text-[11px]">
+                  Purane FY ke {cfHeads.length} heads pre-filled hain (editable
+                  amount). Kisi head ka amount kam karke dusre head me shift kar
+                  sakte ho. Naye amount ke liye naye rows add karo — total (New
+                  + CF) allocate karo.
+                </p>
+              </div>
+            </div>
+          </NeoCard>
+        )}
+
         {/* Breakup Rows */}
         <NeoCard>
           <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
@@ -535,7 +743,7 @@ export default function BreakupPage() {
               </NeoIconBox>
               <div>
                 <h2 className="text-lg font-bold text-slate-800">
-              Breakup Entries
+                  Breakup Entries
                 </h2>
                 <p className="text-xs text-slate-500">
                   Allocate budget to different heads
@@ -544,7 +752,7 @@ export default function BreakupPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              {isEditing && rows.length > 1 && (
+              {isEditing && (
                 <NeoButton
                   type="button"
                   variant="success"
@@ -562,10 +770,7 @@ export default function BreakupPage() {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => {
-                      // Reload page data — cancel edits
-                      window.location.reload();
-                    }}
+                    onClick={() => window.location.reload()}
                     icon={<X className="h-3.5 w-3.5" />}
                   >
                     Cancel
@@ -600,7 +805,8 @@ export default function BreakupPage() {
               const allocated = parseFloat(row.amount) || 0;
               const spent = row.spent_amount || 0;
               const balance = allocated - spent;
-              const hasExistingData = row.id.startsWith("existing-");
+              const hasExistingData =
+                row.id.startsWith("existing-") || row.id.startsWith("cf-");
               const budgetHeadName =
                 budgetHeads.find((h) => h.id === Number(row.budget_head_id))
                   ?.name || "—";
@@ -610,9 +816,14 @@ export default function BreakupPage() {
                   key={row.id}
                   className="p-4 rounded-2xl"
                   style={{
-                    background: "#e0e5ec",
+                    background: row.isCarryForwardRow
+                      ? "rgba(245, 158, 11, 0.05)"
+                      : "#e0e5ec",
                     boxShadow:
                       "inset 3px 3px 6px #b8bcc2, inset -3px -3px 6px #ffffff",
+                    border: row.isCarryForwardRow
+                      ? "1px solid rgba(245, 158, 11, 0.3)"
+                      : "none",
                   }}
                 >
                   <div className="flex items-center justify-between mb-3">
@@ -620,6 +831,16 @@ export default function BreakupPage() {
                       <NeoBadge variant="primary" size="sm">
                         #{index + 1}
                       </NeoBadge>
+                      {row.isCarryForwardRow && (
+                        <NeoBadge variant="warning" size="sm">
+                          🔄 From FY {receipt?.source_financial_year}
+                        </NeoBadge>
+                      )}
+                      {row.cfBalance !== undefined && row.cfBalance > 0 && (
+                        <NeoBadge variant="info" size="sm">
+                          CF Available: {formatCurrency(row.cfBalance)}
+                        </NeoBadge>
+                      )}
                       {spent > 0 && (
                         <NeoBadge variant="warning" size="sm">
                           💰 Spent: {formatCurrency(spent)}
@@ -627,21 +848,24 @@ export default function BreakupPage() {
                       )}
                     </div>
 
-                    {isEditing && rows.length > 1 && !hasExistingData && (
-                      <button
-                        type="button"
-                        onClick={() => removeRow(row.id)}
-                        className="h-8 w-8 rounded-lg flex items-center justify-center text-red-600 transition-all hover:scale-110"
-                        style={{
-                          background: "#e0e5ec",
-                          boxShadow:
-                            "3px 3px 6px #b8bcc2, -3px -3px 6px #ffffff",
-                        }}
-                        title="Remove"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                    {isEditing &&
+                      rows.length > 1 &&
+                      !hasExistingData &&
+                      !row.isCarryForwardRow && (
+                        <button
+                          type="button"
+                          onClick={() => removeRow(row.id)}
+                          className="h-8 w-8 rounded-lg flex items-center justify-center text-red-600 transition-all hover:scale-110"
+                          style={{
+                            background: "#e0e5ec",
+                            boxShadow:
+                              "3px 3px 6px #b8bcc2, -3px -3px 6px #ffffff",
+                          }}
+                          title="Remove"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                   </div>
 
                   {/* VIEW MODE */}
@@ -692,7 +916,6 @@ export default function BreakupPage() {
                     /* EDIT MODE */
                     <>
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {/* Budget Head Dropdown */}
                         <div className="md:col-span-2 space-y-1.5">
                           <label className="text-slate-700 font-medium text-xs pl-2">
                             Budget Head *
@@ -700,9 +923,8 @@ export default function BreakupPage() {
                           <select
                             value={row.budget_head_id}
                             onChange={(e) =>
-                              updateRow(
+                              handleHeadChange(
                                 row.id,
-                                "budget_head_id",
                                 e.target.value ? Number(e.target.value) : ""
                               )
                             }
@@ -717,18 +939,36 @@ export default function BreakupPage() {
                             {Object.entries(groupedHeads).map(
                               ([key, group]) => (
                                 <optgroup key={key} label={group.category}>
-                                  {group.heads.map((head) => (
-                                    <option key={head.id} value={head.id}>
-                                      {head.name} ({head.code})
-                                    </option>
-                                  ))}
+                                  {group.heads.map((head) => {
+                                    const alreadyUsed = isHeadAlreadySelected(
+                                      head.id,
+                                      row.id
+                                    );
+                                    const cfHead = cfHeads.find(
+                                      (h) => h.budget_head === head.id
+                                    );
+                                    return (
+                                      <option
+                                        key={head.id}
+                                        value={head.id}
+                                        disabled={alreadyUsed}
+                                      >
+                                        {head.name} ({head.code})
+                                        {cfHead
+                                          ? ` — CF: ₹${cfHead.balance.toLocaleString(
+                                              "en-IN"
+                                            )}`
+                                          : ""}
+                                        {alreadyUsed ? " ✓ selected" : ""}
+                                      </option>
+                                    );
+                                  })}
                                 </optgroup>
                               )
                             )}
                           </select>
                         </div>
 
-                        {/* Amount */}
                         <div className="space-y-1.5">
                           <label className="text-slate-700 font-medium text-xs pl-2">
                             Allocated (₹) *
@@ -746,6 +986,12 @@ export default function BreakupPage() {
                                 "inset 3px 3px 6px #b8bcc2, inset -3px -3px 6px #ffffff",
                             }}
                           />
+                          {row.cfBalance !== undefined && row.cfBalance > 0 && (
+                            <p className="text-[10px] text-amber-700 pl-2">
+                              CF balance available:{" "}
+                              {formatCurrency(row.cfBalance)}
+                            </p>
+                          )}
                         </div>
                       </div>
 

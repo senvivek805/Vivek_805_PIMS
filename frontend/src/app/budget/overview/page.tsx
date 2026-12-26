@@ -23,6 +23,7 @@ import {
   Package,
   BarChart3,
   PieChart as PieChartIcon,
+  History,
 } from "lucide-react";
 import {
   getBudgetOverview,
@@ -44,7 +45,6 @@ import {
   Cell,
 } from "recharts";
 
-// Neumorphism palette for pie slices
 const PIE_COLORS = [
   "#4f6df5",
   "#10b981",
@@ -94,10 +94,9 @@ export default function BudgetOverviewPage() {
   }, [fyFilter, projectFilter]);
 
   // ============================================
-  // CHART DATA (component level — useMemo)
+  // CHART DATA
   // ============================================
 
-  // Bar Chart — FY-wise (Allocated vs Spent)
   const fyChartData = useMemo(
     () =>
       (data?.fy_wise || []).map((item) => ({
@@ -108,7 +107,17 @@ export default function BudgetOverviewPage() {
     [data]
   );
 
-  // Pie Chart — Head-wise allocated distribution
+  // ✅ NEW: FY-wise New vs CF chart data
+  const fyNewCFChartData = useMemo(
+    () =>
+      (data?.fy_wise_new_cf || []).map((item) => ({
+        name: item.fy,
+        "New Received": item.new_received,
+        "Carry Forward": item.carry_forward,
+      })),
+    [data]
+  );
+
   const headChartData = useMemo(
     () =>
       (data?.head_wise || [])
@@ -120,9 +129,18 @@ export default function BudgetOverviewPage() {
     [data]
   );
 
-  // ============================================
-  // PAGE
-  // ============================================
+  // ✅ FY-wise new CF lookup map
+  const fyNewCFMap = useMemo(() => {
+    const map: Record<string, { new_received: number; carry_forward: number }> = {};
+    (data?.fy_wise_new_cf || []).forEach((item) => {
+      map[item.fy] = {
+        new_received: item.new_received,
+        carry_forward: item.carry_forward,
+      };
+    });
+    return map;
+  }, [data]);
+
   return (
     <AppLayout>
       <div className="space-y-6 max-w-6xl mx-auto">
@@ -177,7 +195,6 @@ export default function BudgetOverviewPage() {
               </span>
             </div>
 
-            {/* FY Filter */}
             <select
               value={fyFilter}
               onChange={(e) => setFyFilter(e.target.value)}
@@ -195,7 +212,6 @@ export default function BudgetOverviewPage() {
               ))}
             </select>
 
-            {/* Project Filter */}
             <select
               value={projectFilter}
               onChange={(e) =>
@@ -247,20 +263,38 @@ export default function BudgetOverviewPage() {
           </div>
         ) : data ? (
           <>
-            {/* ============================================
-                SUMMARY CARDS
-                ============================================ */}
+            {/* SUMMARY CARDS */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* ✅ Received card with New + CF breakdown */}
               <NeoCard>
                 <div className="flex items-center gap-2 mb-2">
                   <IndianRupee className="h-4 w-4 text-blue-600" />
                   <p className="text-[10px] font-bold text-slate-500 uppercase">
-                    Received
+                    Total Received
                   </p>
                 </div>
                 <p className="text-2xl font-bold text-slate-800">
                   {formatCurrency(data.summary.total_received)}
                 </p>
+                {(data.summary.total_carry_forward || 0) > 0 && (
+                  <div className="mt-2 pt-2 border-t border-slate-300/40 space-y-0.5">
+                    <p className="text-[10px] text-slate-600 flex justify-between">
+                      <span>New:</span>
+                      <span className="font-semibold">
+                        {formatCurrency(data.summary.total_new_received)}
+                      </span>
+                    </p>
+                    <p className="text-[10px] text-amber-700 flex justify-between">
+                      <span className="flex items-center gap-1">
+                        <History className="h-2.5 w-2.5" />
+                        Carry Forward:
+                      </span>
+                      <span className="font-semibold">
+                        {formatCurrency(data.summary.total_carry_forward)}
+                      </span>
+                    </p>
+                  </div>
+                )}
               </NeoCard>
 
               <NeoCard>
@@ -300,9 +334,7 @@ export default function BudgetOverviewPage() {
               </NeoCard>
             </div>
 
-            {/* ============================================
-                CHARTS — Bar (FY-wise) + Pie (Head-wise)
-                ============================================ */}
+            {/* CHARTS — Bar (Allocated vs Spent) + Bar (New vs CF) + Pie (Head-wise) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* BAR CHART — FY-wise Allocated vs Spent */}
               <NeoCard>
@@ -388,45 +420,48 @@ export default function BudgetOverviewPage() {
                 )}
               </NeoCard>
 
-              {/* PIE CHART — Head-wise Allocation */}
+              {/* ✅ NEW BAR CHART — FY-wise New vs Carry Forward */}
               <NeoCard>
                 <div className="flex items-center gap-3 mb-5">
-                  <NeoIconBox size="md" color="text-orange-600">
-                    <PieChartIcon className="h-5 w-5" />
+                  <NeoIconBox size="md" color="text-amber-600">
+                    <History className="h-5 w-5" />
                   </NeoIconBox>
                   <div>
                     <h2 className="text-lg font-bold text-slate-800">
-                      🥧 Head-wise Allocation
+                      🔄 FY-wise New vs Carry Forward
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Budget distribution across heads
+                      Fresh receipts vs carried forward amounts
                     </p>
                   </div>
                 </div>
 
-                {headChartData.length > 0 ? (
+                {fyNewCFChartData.length > 0 ? (
                   <div style={{ width: "100%", height: 300 }}>
                     <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={headChartData}
-                          dataKey="value"
-                          nameKey="name"
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={55}
-                          outerRadius={95}
-                          paddingAngle={3}
-                          stroke="#e0e5ec"
-                          strokeWidth={2}
-                        >
-                          {headChartData.map((entry, index) => (
-                            <Cell
-                              key={entry.name}
-                              fill={PIE_COLORS[index % PIE_COLORS.length]}
-                            />
-                          ))}
-                        </Pie>
+                      <BarChart
+                        data={fyNewCFChartData}
+                        margin={{ top: 10, right: 10, left: 0, bottom: 5 }}
+                        barGap={6}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          opacity={0.2}
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="name"
+                          tick={{ fontSize: 11, fill: "#64748b" }}
+                          axisLine={{ stroke: "#cbd5e1" }}
+                        />
+                        <YAxis
+                          tick={{ fontSize: 11, fill: "#64748b" }}
+                          tickFormatter={(v) =>
+                            `₹${(Number(v) / 100000).toFixed(0)}L`
+                          }
+                          width={55}
+                          axisLine={{ stroke: "#cbd5e1" }}
+                        />
                         <Tooltip
                           formatter={(value: number) => formatCurrency(value)}
                           contentStyle={{
@@ -437,27 +472,106 @@ export default function BudgetOverviewPage() {
                               "4px 4px 8px #b8bcc2, -4px -4px 8px #ffffff",
                             fontSize: 12,
                           }}
+                          labelStyle={{
+                            fontWeight: 700,
+                            color: "#1e293b",
+                            marginBottom: 4,
+                          }}
                         />
                         <Legend
-                          wrapperStyle={{ fontSize: 11 }}
+                          wrapperStyle={{ fontSize: 12, paddingTop: 8 }}
                           iconType="circle"
-                          layout="horizontal"
-                          verticalAlign="bottom"
                         />
-                      </PieChart>
+                        <Bar
+                          dataKey="New Received"
+                          fill="#4f6df5"
+                          radius={[8, 8, 0, 0]}
+                          maxBarSize={48}
+                        />
+                        <Bar
+                          dataKey="Carry Forward"
+                          fill="#f59e0b"
+                          radius={[8, 8, 0, 0]}
+                          maxBarSize={48}
+                        />
+                      </BarChart>
                     </ResponsiveContainer>
                   </div>
                 ) : (
                   <p className="text-sm text-slate-500 text-center py-20">
-                    No head-wise data available
+                    No data available
                   </p>
                 )}
               </NeoCard>
             </div>
 
-            {/* ============================================
-                FY-WISE SUMMARY TABLE
-                ============================================ */}
+            {/* PIE CHART — Head-wise */}
+            <NeoCard>
+              <div className="flex items-center gap-3 mb-5">
+                <NeoIconBox size="md" color="text-orange-600">
+                  <PieChartIcon className="h-5 w-5" />
+                </NeoIconBox>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-800">
+                    🥧 Head-wise Allocation
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Budget distribution across heads
+                  </p>
+                </div>
+              </div>
+
+              {headChartData.length > 0 ? (
+                <div style={{ width: "100%", height: 300 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={headChartData}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={55}
+                        outerRadius={95}
+                        paddingAngle={3}
+                        stroke="#e0e5ec"
+                        strokeWidth={2}
+                      >
+                        {headChartData.map((entry, index) => (
+                          <Cell
+                            key={entry.name}
+                            fill={PIE_COLORS[index % PIE_COLORS.length]}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(value: number) => formatCurrency(value)}
+                        contentStyle={{
+                          background: "#e0e5ec",
+                          border: "none",
+                          borderRadius: 12,
+                          boxShadow:
+                            "4px 4px 8px #b8bcc2, -4px -4px 8px #ffffff",
+                          fontSize: 12,
+                        }}
+                      />
+                      <Legend
+                        wrapperStyle={{ fontSize: 11 }}
+                        iconType="circle"
+                        layout="horizontal"
+                        verticalAlign="bottom"
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-500 text-center py-20">
+                  No head-wise data available
+                </p>
+              )}
+            </NeoCard>
+
+            {/* FY-WISE SUMMARY TABLE — with New + CF columns */}
             <NeoCard>
               <div className="flex items-center gap-3 mb-5">
                 <NeoIconBox size="md" color="text-purple-600">
@@ -468,7 +582,7 @@ export default function BudgetOverviewPage() {
                     📅 FY-wise Summary
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Financial Year wise breakdown
+                    Financial Year wise breakdown (New + Carry Forward)
                   </p>
                 </div>
               </div>
@@ -481,8 +595,14 @@ export default function BudgetOverviewPage() {
                         <th className="p-3 text-xs font-bold text-slate-500 uppercase">
                           FY
                         </th>
+                        <th className="p-3 text-xs font-bold text-indigo-600 uppercase text-right">
+                          New Received
+                        </th>
+                        <th className="p-3 text-xs font-bold text-amber-700 uppercase text-right">
+                          Carry Forward
+                        </th>
                         <th className="p-3 text-xs font-bold text-slate-500 uppercase text-right">
-                          Received
+                          Total Received
                         </th>
                         <th className="p-3 text-xs font-bold text-slate-500 uppercase text-right">
                           Allocated
@@ -496,28 +616,41 @@ export default function BudgetOverviewPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.fy_wise.map((item) => (
-                        <tr
-                          key={item.fy}
-                          className="border-b border-slate-200/40"
-                        >
-                          <td className="p-3 font-bold text-slate-800">
-                            {item.fy}
-                          </td>
-                          <td className="p-3 text-right text-slate-700">
-                            {formatCurrency(item.received)}
-                          </td>
-                          <td className="p-3 text-right text-green-600 font-bold">
-                            {formatCurrency(item.allocated)}
-                          </td>
-                          <td className="p-3 text-right text-red-600 font-bold">
-                            {formatCurrency(item.spent)}
-                          </td>
-                          <td className="p-3 text-right text-blue-700 font-bold">
-                            {formatCurrency(item.balance)}
-                          </td>
-                        </tr>
-                      ))}
+                      {data.fy_wise.map((item) => {
+                        const newCF = fyNewCFMap[item.fy];
+                        return (
+                          <tr
+                            key={item.fy}
+                            className="border-b border-slate-200/40"
+                          >
+                            <td className="p-3 font-bold text-slate-800">
+                              {item.fy}
+                            </td>
+                            <td className="p-3 text-right text-indigo-700 font-semibold">
+                              {newCF
+                                ? formatCurrency(newCF.new_received)
+                                : "—"}
+                            </td>
+                            <td className="p-3 text-right text-amber-700 font-semibold">
+                              {newCF && newCF.carry_forward > 0
+                                ? formatCurrency(newCF.carry_forward)
+                                : "—"}
+                            </td>
+                            <td className="p-3 text-right text-slate-700">
+                              {formatCurrency(item.received)}
+                            </td>
+                            <td className="p-3 text-right text-green-600 font-bold">
+                              {formatCurrency(item.allocated)}
+                            </td>
+                            <td className="p-3 text-right text-red-600 font-bold">
+                              {formatCurrency(item.spent)}
+                            </td>
+                            <td className="p-3 text-right text-blue-700 font-bold">
+                              {formatCurrency(item.balance)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -528,9 +661,7 @@ export default function BudgetOverviewPage() {
               )}
             </NeoCard>
 
-            {/* ============================================
-                HEAD-WISE BREAKDOWN
-                ============================================ */}
+            {/* HEAD-WISE BREAKDOWN */}
             <NeoCard>
               <div className="flex items-center gap-3 mb-5">
                 <NeoIconBox size="md" color="text-orange-600">
@@ -630,9 +761,7 @@ export default function BudgetOverviewPage() {
               )}
             </NeoCard>
 
-            {/* ============================================
-                PROJECT-WISE SUMMARY
-                ============================================ */}
+            {/* PROJECT-WISE SUMMARY */}
             {data.project_wise.length > 0 && (
               <NeoCard>
                 <div className="flex items-center gap-3 mb-5">
@@ -650,9 +779,9 @@ export default function BudgetOverviewPage() {
                 </div>
 
                 <div className="space-y-2">
-                  {data.project_wise.map((proj) => (
+                  {data.project_wise.map((proj, idx) => (
                     <div
-                      key={proj.project_id}
+                      key={`${proj.project_id}-${idx}`}
                       className="p-4 rounded-2xl"
                       style={{
                         background: "#e0e5ec",

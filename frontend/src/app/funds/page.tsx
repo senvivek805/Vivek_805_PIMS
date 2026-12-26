@@ -23,8 +23,7 @@ import {
   AlertCircle,
   X,
   AlertTriangle,
-  FileText,
-  TrendingUp,
+  History,
 } from "lucide-react";
 import {
   getFundReceipts,
@@ -38,7 +37,6 @@ import {
 } from "@/lib/api/funds";
 
 export default function FundsPage() {
-  // 👇 NEW: RBAC Hook
   const { canCreate, canEdit, canDelete } = usePermissions();
 
   const [receipts, setReceipts] = useState<FundReceipt[]>([]);
@@ -49,7 +47,6 @@ export default function FundsPage() {
   const [fyFilter, setFyFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState<FundType | "">("");
 
-  // Delete modal
   const [deleteTarget, setDeleteTarget] = useState<FundReceipt | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -82,7 +79,6 @@ export default function FundsPage() {
     loadData();
   }, [fyFilter, typeFilter]);
 
-  // Debounced search
   useEffect(() => {
     const timer = setTimeout(() => {
       loadData();
@@ -121,6 +117,12 @@ export default function FundsPage() {
     });
   }
 
+  function getTotalAmount(receipt: FundReceipt) {
+    const newAmt = parseFloat(String(receipt.amount_received || 0)) || 0;
+    const cfAmt = parseFloat(String(receipt.carry_forward_amount || 0)) || 0;
+    return newAmt + cfAmt;
+  }
+
   // ============================================
   // PAGE
   // ============================================
@@ -157,8 +159,7 @@ export default function FundsPage() {
             >
               Refresh
             </NeoButton>
-            
-            {/* 👇 NEW: RBAC applied */}
+
             {canCreate && (
               <Link href="/funds/new">
                 <NeoButton
@@ -187,10 +188,13 @@ export default function FundsPage() {
 
             <NeoCard hover>
               <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
-                Total Amount
+                Total Funds Available
               </p>
               <p className="text-2xl font-bold text-green-600">
                 {formatCurrency(stats.total_amount)}
+              </p>
+              <p className="text-[10px] text-slate-500 mt-1">
+                New + Carry Forward
               </p>
             </NeoCard>
 
@@ -302,8 +306,7 @@ export default function FundsPage() {
                   ? "Try adjusting your search or filters"
                   : "Get started by adding your first fund receipt"}
               </p>
-              
-              {/* 👇 NEW: RBAC applied */}
+
               {canCreate && (
                 <Link href="/funds/new">
                   <NeoButton variant="primary" icon={<Plus className="h-4 w-4" />}>
@@ -314,108 +317,131 @@ export default function FundsPage() {
             </div>
           ) : (
             <div className="space-y-3">
-              {receipts.map((receipt) => (
-                <div
-                  key={receipt.id}
-                  className="p-4 rounded-2xl transition-all duration-200 hover:shadow-lg"
-                  style={{
-                    background: "#e0e5ec",
-                    boxShadow:
-                      "inset 2px 2px 4px #b8bcc2, inset -2px -2px 4px #ffffff",
-                  }}
-                >
-                  <div className="flex flex-wrap items-start gap-4">
-                    <NeoIconBox color="text-green-600" size="md">
-                      <IndianRupee className="h-5 w-5" />
-                    </NeoIconBox>
+              {receipts.map((receipt) => {
+                const newAmt =
+                  parseFloat(String(receipt.amount_received || 0)) || 0;
+                const cfAmt =
+                  parseFloat(String(receipt.carry_forward_amount || 0)) || 0;
 
-                    <div className="flex-1 min-w-[240px]">
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span className="text-xs font-bold text-slate-500">
-                          {receipt.receipt_reference_no}
-                        </span>
-                        <NeoBadge variant="info" size="sm">
-                          {receipt.fund_type_display ||
-                            FUND_TYPE_LABELS[receipt.fund_type]}
-                        </NeoBadge>
-                        <NeoBadge variant="primary" size="sm">
-                          FY {receipt.financial_year}
-                        </NeoBadge>
-                      </div>
-                      <h3 className="font-bold text-slate-800 mb-1">
-                        {receipt.project_name || "—"}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
-                        {receipt.project_code && (
-                          <span className="flex items-center gap-1">
-                            📋 {receipt.project_code}
+                return (
+                  <div
+                    key={receipt.id}
+                    className="p-4 rounded-2xl transition-all duration-200 hover:shadow-lg"
+                    style={{
+                      background: "#e0e5ec",
+                      boxShadow:
+                        "inset 2px 2px 4px #b8bcc2, inset -2px -2px 4px #ffffff",
+                    }}
+                  >
+                    <div className="flex flex-wrap items-start gap-4">
+                      <NeoIconBox color="text-green-600" size="md">
+                        <IndianRupee className="h-5 w-5" />
+                      </NeoIconBox>
+
+                      <div className="flex-1 min-w-[240px]">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <span className="text-xs font-bold text-slate-500">
+                            {receipt.receipt_reference_no}
                           </span>
-                        )}
-                        <span className="flex items-center gap-1">
-                          <Calendar className="h-3 w-3" />
-                          {formatDate(receipt.receipt_date)}
-                        </span>
+                          <NeoBadge variant="info" size="sm">
+                            {receipt.fund_type_display ||
+                              FUND_TYPE_LABELS[receipt.fund_type]}
+                          </NeoBadge>
+                          <NeoBadge variant="primary" size="sm">
+                            FY {receipt.financial_year}
+                          </NeoBadge>
+                        </div>
+                        <h3 className="font-bold text-slate-800 mb-1">
+                          {receipt.project_name || "—"}
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
+                          {receipt.project_code && (
+                            <span className="flex items-center gap-1">
+                              📋 {receipt.project_code}
+                            </span>
+                          )}
+                          <span className="flex items-center gap-1">
+                            <Calendar className="h-3 w-3" />
+                            {formatDate(receipt.receipt_date)}
+                          </span>
+                        </div>
+
+                        {/* Carry Forward source badge */}
+                        {receipt.fund_type === "carry_forward" &&
+                          receipt.source_financial_year && (
+                            <div className="mt-2 inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800">
+                              <History className="h-3 w-3" />
+                              <span className="text-[10px] font-bold">
+                                From FY {receipt.source_financial_year}
+                              </span>
+                            </div>
+                          )}
                       </div>
-                    </div>
 
-                    <div className="text-right">
-                      <p className="text-xl font-bold text-green-600">
-                        {formatCurrency(receipt.amount_received)}
-                      </p>
-                      <p className="text-xs text-slate-500">Received</p>
-                    </div>
+                      {/* ✅ Option A: Sirf New Amount bada + CF chhota */}
+                      <div className="text-right">
+                        <p className="text-xl font-bold text-green-600">
+                          {formatCurrency(newAmt)}
+                        </p>
+                        <p className="text-xs text-slate-500">New Received</p>
 
-                    <div className="flex items-center gap-2">
-                      <Link href={`/funds/${receipt.id}`}>
-                        <button
-                          className="h-9 w-9 rounded-lg flex items-center justify-center text-blue-600 transition-all hover:scale-110"
-                          style={{
-                            background: "#e0e5ec",
-                            boxShadow:
-                              "3px 3px 6px #b8bcc2, -3px -3px 6px #ffffff",
-                          }}
-                          title="View"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </Link>
+                        {cfAmt > 0 && (
+                          <p className="text-[10px] text-amber-700 font-semibold mt-1">
+                            + {formatCurrency(cfAmt)} Carry Forward
+                          </p>
+                        )}
+                      </div>
 
-                      {/* 👇 NEW: RBAC applied */}
-                      {canEdit && (
-                        <Link href={`/funds/${receipt.id}/edit`}>
+                      <div className="flex items-center gap-2">
+                        <Link href={`/funds/${receipt.id}`}>
                           <button
-                            className="h-9 w-9 rounded-lg flex items-center justify-center text-orange-600 transition-all hover:scale-110"
+                            className="h-9 w-9 rounded-lg flex items-center justify-center text-blue-600 transition-all hover:scale-110"
                             style={{
                               background: "#e0e5ec",
                               boxShadow:
                                 "3px 3px 6px #b8bcc2, -3px -3px 6px #ffffff",
                             }}
-                            title="Edit"
+                            title="View"
                           >
-                            <Pencil className="h-4 w-4" />
+                            <Eye className="h-4 w-4" />
                           </button>
                         </Link>
-                      )}
 
-                      {/* 👇 NEW: RBAC applied */}
-                      {canDelete && (
-                        <button
-                          onClick={() => setDeleteTarget(receipt)}
-                          className="h-9 w-9 rounded-lg flex items-center justify-center text-red-600 transition-all hover:scale-110"
-                          style={{
-                            background: "#e0e5ec",
-                            boxShadow:
-                              "3px 3px 6px #b8bcc2, -3px -3px 6px #ffffff",
-                          }}
-                          title="Delete"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
+                        {canEdit && (
+                          <Link href={`/funds/${receipt.id}/edit`}>
+                            <button
+                              className="h-9 w-9 rounded-lg flex items-center justify-center text-orange-600 transition-all hover:scale-110"
+                              style={{
+                                background: "#e0e5ec",
+                                boxShadow:
+                                  "3px 3px 6px #b8bcc2, -3px -3px 6px #ffffff",
+                              }}
+                              title="Edit"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          </Link>
+                        )}
+
+                        {canDelete && (
+                          <button
+                            onClick={() => setDeleteTarget(receipt)}
+                            className="h-9 w-9 rounded-lg flex items-center justify-center text-red-600 transition-all hover:scale-110"
+                            style={{
+                              background: "#e0e5ec",
+                              boxShadow:
+                                "3px 3px 6px #b8bcc2, -3px -3px 6px #ffffff",
+                            }}
+                            title="Delete"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </NeoCard>
@@ -464,7 +490,7 @@ export default function FundsPage() {
               Reference: <strong>{deleteTarget.receipt_reference_no}</strong>
             </p>
             <p className="text-sm font-bold text-green-600 text-center mb-6">
-              {formatCurrency(deleteTarget.amount_received)}
+              {formatCurrency(getTotalAmount(deleteTarget))}
             </p>
 
             <div className="flex gap-3">

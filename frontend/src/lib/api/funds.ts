@@ -18,7 +18,7 @@ export type FundType =
   | "sponsored"
   | "seed"
   | "infra"
-  | "carry_forward" // <-- Naya type add kiya
+  | "carry_forward"
   | "other";
 
 export interface FundReceipt {
@@ -38,7 +38,9 @@ export interface FundReceipt {
   fund_type: FundType;
   fund_type_display?: string;
   amount_received: string | number;
-  source_financial_year?: string | null; // <-- Naya field
+  carry_forward_amount?: string | number;
+  total_amount?: string | number;
+  source_financial_year?: string | null;
   remarks?: string;
   // Summary fields
   total_breakup?: number;
@@ -59,7 +61,8 @@ export interface FundReceiptCreateUpdate {
   receipt_reference_no: string;
   fund_type: FundType;
   amount_received: number;
-  source_financial_year?: string; // <-- Naya field
+  carry_forward_amount?: number;
+  source_financial_year?: string;
   remarks?: string;
 }
 
@@ -179,7 +182,7 @@ export const FUND_TYPE_LABELS: Record<FundType, string> = {
   sponsored: "Sponsored",
   seed: "Seed Money",
   infra: "Infrastructure",
-  carry_forward: "Carry Forward (Unspent Balance)", // <-- Naya Label
+  carry_forward: "Carry Forward (Unspent Balance)",
   other: "Other",
 };
 
@@ -360,6 +363,8 @@ export async function bulkSaveBreakups(
 
 export interface BudgetOverviewSummary {
   total_received: number;
+  total_new_received: number;       // ✅ ADDED
+  total_carry_forward: number;      // ✅ ADDED
   total_allocated: number;
   total_spent: number;
   total_balance: number;
@@ -371,6 +376,13 @@ export interface FYWiseItem {
   allocated: number;
   spent: number;
   balance: number;
+}
+
+export interface FYWiseNewCFItem {
+  fy: string;
+  new_received: number;
+  carry_forward: number;
+  total_received: number;
 }
 
 export interface HeadWiseItem {
@@ -398,6 +410,7 @@ export interface ProjectWiseItem {
 export interface BudgetOverviewResponse {
   summary: BudgetOverviewSummary;
   fy_wise: FYWiseItem[];
+  fy_wise_new_cf: FYWiseNewCFItem[];   // ✅ ADDED
   head_wise: HeadWiseItem[];
   project_wise: ProjectWiseItem[];
   available_fys: string[];
@@ -416,9 +429,21 @@ export async function getBudgetOverview(
     `${API_BASE_URL}/budget/overview/?${query.toString()}`
   );
 }
+
 // ============================================
 // CARRY FORWARD BALANCE (Auto-Calculate)
 // ============================================
+
+export interface CarryForwardHeadWise {
+  budget_head: number;
+  budget_head_name: string;
+  budget_head_code: string;
+  category_name: string;
+  category_code: string;
+  allocated: number;
+  spent: number;
+  balance: number;
+}
 
 export interface CarryForwardBalance {
   project: number;
@@ -428,6 +453,7 @@ export interface CarryForwardBalance {
   unspent_balance: number;
   already_carried_forward: number;
   available_to_carry_forward: number;
+  head_wise?: CarryForwardHeadWise[];
 }
 
 export async function getCarryForwardBalance(

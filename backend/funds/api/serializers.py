@@ -118,6 +118,7 @@ class FundBreakupCreateSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         """
         Check karo ki breakup ka total receipt amount se zyada na ho.
+        Receipt ka total = amount_received + carry_forward_amount.
         """
         fund_receipt = attrs.get('fund_receipt')
         new_amount = attrs.get('amount', 0)
@@ -133,8 +134,13 @@ class FundBreakupCreateSerializer(serializers.ModelSerializer):
 
             total_after = float(existing_total) + float(new_amount)
 
-            if total_after > float(fund_receipt.amount_received):
-                remaining = float(fund_receipt.amount_received) - float(existing_total)
+            # ✅ Total receipt = amount_received + carry_forward_amount
+            receipt_total = float(fund_receipt.amount_received or 0) + float(
+                fund_receipt.carry_forward_amount or 0
+            )
+
+            if total_after > receipt_total:
+                remaining = receipt_total - float(existing_total)
                 raise serializers.ValidationError({
                     'amount': f'Total breakup exceeds receipt amount. '
                               f'Remaining: ₹{remaining:,.2f}'
@@ -157,6 +163,7 @@ class FundReceiptListSerializer(serializers.ModelSerializer):
     fund_type_display = serializers.CharField(
         source='get_fund_type_display', read_only=True
     )
+    total_amount = serializers.SerializerMethodField()  # ✅ ADDED
 
     class Meta:
         model = FundReceipt
@@ -164,9 +171,17 @@ class FundReceiptListSerializer(serializers.ModelSerializer):
             'id', 'project', 'project_code', 'project_name',
             'financial_year', 'receipt_date', 'receipt_reference_no',
             'fund_type', 'fund_type_display',
-            'amount_received', 'remarks',
+            'amount_received',
+            'carry_forward_amount',   # ✅ ADDED
+            'total_amount',           # ✅ ADDED
+            'source_financial_year',
+            'remarks',
             'created_at', 'updated_at',
         ]
+
+    def get_total_amount(self, obj):
+        """Total = Amount Received + Carry Forward Amount."""
+        return float(obj.amount_received or 0) + float(obj.carry_forward_amount or 0)
 
 
 # ============================================
@@ -189,12 +204,13 @@ class FundReceiptDetailSerializer(serializers.ModelSerializer):
     breakups = serializers.SerializerMethodField()
 
     # Summary
+    total_amount = serializers.SerializerMethodField()  # ✅ ADDED
     total_breakup = serializers.SerializerMethodField()
     remaining = serializers.SerializerMethodField()
     breakup_percentage = serializers.SerializerMethodField()
     is_fully_allocated = serializers.SerializerMethodField()
 
-    # NEW — Spent & Balance summary
+    # Spent & Balance summary
     total_spent = serializers.SerializerMethodField()
     total_balance = serializers.SerializerMethodField()
 
@@ -205,6 +221,11 @@ class FundReceiptDetailSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at', 'created_by', 'updated_by',
             'is_deleted', 'deleted_at',
         ]
+
+    def get_total_amount(self, obj):
+        """Total = Amount Received + Carry Forward Amount."""
+        return float(obj.amount_received or 0) + float(obj.carry_forward_amount or 0)
+
     def get_breakups(self, obj):
         """Sirf active breakups."""
         active = obj.breakups.filter(is_deleted=False)
@@ -218,27 +239,36 @@ class FundReceiptDetailSerializer(serializers.ModelSerializer):
         return float(total)
 
     def get_remaining(self, obj):
-        """Kitna allocate karna baaki hai."""
+        """Kitna allocate karna baaki hai (total_amount ke hisaab se)."""
         total = obj.breakups.filter(is_deleted=False).aggregate(
             total=Sum('amount')
         )['total'] or 0
-        return float(obj.amount_received or 0) - float(total)
+        receipt_total = float(obj.amount_received or 0) + float(
+            obj.carry_forward_amount or 0
+        )
+        return receipt_total - float(total)
 
     def get_breakup_percentage(self, obj):
         """Kitna % allocate hua."""
-        if not obj.amount_received:
+        receipt_total = float(obj.amount_received or 0) + float(
+            obj.carry_forward_amount or 0
+        )
+        if not receipt_total:
             return 0
         total = obj.breakups.filter(is_deleted=False).aggregate(
             total=Sum('amount')
         )['total'] or 0
-        return round(float(total) / float(obj.amount_received) * 100, 2)
+        return round(float(total) / receipt_total * 100, 2)
 
     def get_is_fully_allocated(self, obj):
         """Kya 100% allocate hua."""
         total = obj.breakups.filter(is_deleted=False).aggregate(
             total=Sum('amount')
         )['total'] or 0
-        return float(total) == float(obj.amount_received or 0)
+        receipt_total = float(obj.amount_received or 0) + float(
+            obj.carry_forward_amount or 0
+        )
+        return float(total) == receipt_total
 
     def get_total_spent(self, obj):
         """Kitna kharch ho gaya (Form 5 se)."""
@@ -272,6 +302,8 @@ class FundReceiptCreateUpdateSerializer(serializers.ModelSerializer):
             'receipt_reference_no',
             'fund_type',
             'amount_received',
+            'carry_forward_amount',   # ✅ ADDED
+            'source_financial_year',
             'remarks',
         ]
 
@@ -290,3 +322,19 @@ class FundReceiptCreateUpdateSerializer(serializers.ModelSerializer):
                 "Financial Year format: 2024-25 (YYYY-YY)"
             )
         return value
+
+    def validate(self, attrs):
+        """Carry Forward ke liye source_financial_year zaroori hai."""
+        fund_type = attrs.get('fund_type') or (
+            self.instance.fund_type if self.instance else None
+        )
+        source_fy = attrs.get('source_financial_year') or (
+            self.instance.source_financial_year if self.instance else None
+        )
+
+        if fund_type == 'carry_forward' and not source_fy:
+            raise serializers.ValidationError({
+                'source_financial_year': 'Carry Forward ke liye Source Financial Year zaroori hai.'
+            })
+
+        return attrs

@@ -19,7 +19,7 @@ class FundReceipt(BaseModel):
         ('sponsored', 'Sponsored Project'),
         ('seed', 'Seed Money'),
         ('infra', 'Infrastructure'),
-        ('carry_forward', 'Carry Forward (Unspent Balance)'), # <-- Naya type add kiya
+        ('carry_forward', 'Carry Forward (Unspent Balance)'),
         ('other', 'Other'),
     ]
 
@@ -57,6 +57,14 @@ class FundReceipt(BaseModel):
         verbose_name='Amount Received (₹)'
     )
 
+    carry_forward_amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        default=0,
+        verbose_name='Carry Forward Amount (₹)',
+        help_text='Amount carried forward from previous financial year'
+    )
+
     source_financial_year = models.CharField(
         max_length=20,
         blank=True,
@@ -77,6 +85,11 @@ class FundReceipt(BaseModel):
         return f"{self.receipt_reference_no} — ₹{self.amount_received} ({self.project.project_code})"
 
     @property
+    def total_amount(self):
+        """Total = Amount Received + Carry Forward Amount."""
+        return float(self.amount_received or 0) + float(self.carry_forward_amount or 0)
+
+    @property
     def total_breakup_amount(self):
         """Kitna breakup ho gaya."""
         from django.db.models import Sum
@@ -87,15 +100,16 @@ class FundReceipt(BaseModel):
 
     @property
     def remaining_amount(self):
-        """Kitna breakup baaki hai."""
-        return (self.amount_received or 0) - self.total_breakup_amount
+        """Kitna breakup baaki hai (total_amount ke hisaab se)."""
+        return self.total_amount - float(self.total_breakup_amount)
 
     @property
     def breakup_percentage(self):
         """Kitna % breakup hua."""
-        if not self.amount_received:
+        total_amt = self.total_amount
+        if not total_amt:
             return 0
-        return (self.total_breakup_amount / self.amount_received) * 100
+        return (float(self.total_breakup_amount) / total_amt) * 100
 
 
 # ============================================

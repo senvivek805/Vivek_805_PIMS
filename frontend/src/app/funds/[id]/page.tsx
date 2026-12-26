@@ -25,12 +25,9 @@ import {
   RefreshCw,
   Target,
   TrendingUp,
-  TrendingDown,
   Package,
-  CheckCircle2,
   Plus,
-  Wallet,
-  History, // <-- Naya icon add kiya
+  History,
 } from "lucide-react";
 import {
   getFundReceipt,
@@ -148,7 +145,15 @@ export default function FundReceiptDetailPage() {
   // COMPUTED
   // ============================================
 
-  const totalReceived = parseFloat(String(receipt.amount_received)) || 0;
+  // ✅ Amounts split
+  const newAmountReceived = parseFloat(String(receipt.amount_received)) || 0;
+  const carryForwardAmt = parseFloat(String(receipt.carry_forward_amount || 0)) || 0;
+  const isCarryForwardReceipt =
+    receipt.fund_type === "carry_forward" || carryForwardAmt > 0;
+
+  // ✅ Total = New + Carry Forward
+  const totalReceived = newAmountReceived + carryForwardAmt;
+
   const totalAllocated = receipt.total_breakup || 0;
   const remaining = receipt.remaining ?? (totalReceived - totalAllocated);
   const percentage = receipt.breakup_percentage || 0;
@@ -221,15 +226,44 @@ export default function FundReceiptDetailPage() {
                 </NeoBadge>
               </div>
 
-              <p className="text-4xl font-bold text-green-600 mb-2">
-                {formatCurrency(receipt.amount_received)}
-              </p>
+              {/* ✅ TOTAL AMOUNT (New + Carry Forward) */}
+              <div className="mb-2">
+                <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
+                  Total Amount Received
+                </p>
+                <p className="text-4xl font-bold text-green-600">
+                  {formatCurrency(totalReceived)}
+                </p>
+              </div>
 
-              <p className="text-sm text-slate-500">
+              {/* ✅ Split breakdown if carry forward */}
+              {isCarryForwardReceipt && carryForwardAmt > 0 && (
+                <div className="flex flex-wrap items-center gap-3 mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <div>
+                    <p className="text-[10px] font-bold text-emerald-800 uppercase">
+                      New Receipt
+                    </p>
+                    <p className="text-base font-bold text-slate-800">
+                      {formatCurrency(newAmountReceived)}
+                    </p>
+                  </div>
+                  <span className="text-lg font-bold text-slate-400">+</span>
+                  <div>
+                    <p className="text-[10px] font-bold text-emerald-800 uppercase">
+                      Carry Forward
+                    </p>
+                    <p className="text-base font-bold text-amber-700">
+                      {formatCurrency(carryForwardAmt)}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <p className="text-sm text-slate-500 mt-3">
                 Received on {formatDate(receipt.receipt_date)}
               </p>
 
-              {/* Carry Forward Badge (Naya Add Kiya) */}
+              {/* Carry Forward Badge */}
               {receipt.fund_type === "carry_forward" && receipt.source_financial_year && (
                 <div className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
                   <History className="h-4 w-4" />
@@ -436,11 +470,16 @@ export default function FundReceiptDetailPage() {
               }}
             >
               <p className="text-xs font-bold text-slate-500 uppercase mb-1">
-                Received
+                Received (Total)
               </p>
               <p className="text-xl font-bold text-slate-800">
                 {formatCurrency(totalReceived)}
               </p>
+              {isCarryForwardReceipt && carryForwardAmt > 0 && (
+                <p className="text-[10px] text-slate-500 mt-1">
+                  New + Carry Forward
+                </p>
+              )}
             </div>
 
             <div
@@ -694,7 +733,7 @@ export default function FundReceiptDetailPage() {
               Reference: <strong>{receipt.receipt_reference_no}</strong>
             </p>
             <p className="text-sm font-bold text-green-600 text-center mb-6">
-              {formatCurrency(receipt.amount_received)}
+              {formatCurrency(totalReceived)}
             </p>
 
             {breakups.length > 0 && (

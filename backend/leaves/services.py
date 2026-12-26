@@ -9,8 +9,10 @@ from .models import LeavePolicy, LeaveBalance, Attendance, LeaveApplication
 from employees.models import Employee
 
 
-# Statuses that count toward attendance days
-ATTENDANCE_STATUSES = ['present', 'wfh', 'half_day']
+# Statuses that count toward attendance days (EL 20-day condition ke liye)
+# present/wfh -> 1 day, half_day -> 0.5 day, holiday -> 1 day
+# (Aapne kaha: EL 20 days attendance + holiday jod kar ho jaye)
+ATTENDANCE_STATUSES = ['present', 'wfh', 'half_day', 'holiday']
 
 
 def _attendance_days(employee, start_date, end_date):
@@ -18,6 +20,7 @@ def _attendance_days(employee, start_date, end_date):
     Return effective attendance days in [start_date, end_date].
       present  -> 1.0 day
       wfh      -> 1.0 day
+      holiday  -> 1.0 day  (holiday bhi count hoga taaki 20 days complete ho)
       half_day -> 0.5 day
       others   -> 0
     """
@@ -72,7 +75,6 @@ def calculate_employee_leave_balances(employee_id):
 
         # ---- 3a. Yearly accrual (e.g., CL = 8 per year) ----
         if policy.accrual_type == 'yearly':
-            # Anniversary-based year is a full year, so full amount.
             accrued = policy.accrual_amount
 
         # ---- 3b. Monthly accrual (e.g., EL = 2.5/month, min 20 attendance) ----
@@ -84,7 +86,6 @@ def calculate_employee_leave_balances(employee_id):
                 cal_end = next_month - timedelta(days=1)
 
                 # Credit EL only for COMPLETED calendar months.
-                # Avoids partial-month inflation.
                 if cal_end < today:
                     present_days = _attendance_days(employee, cal_start, cal_end)
                     if present_days >= policy.min_attendance_days:
@@ -94,7 +95,7 @@ def calculate_employee_leave_balances(employee_id):
 
         # ---- 4. Used days (approved leaves + direct attendance) ----
         used = Decimal('0.0')
-        
+
         # 4a. Leave Application se aane wali leaves
         approved = LeaveApplication.objects.filter(
             employee=employee,
@@ -109,15 +110,14 @@ def calculate_employee_leave_balances(employee_id):
             if eff_end >= eff_start:
                 used += Decimal(str((eff_end - eff_start).days + 1))
 
-        # 4b. Direct Attendance se aane wali CL / EL
-        att_status = policy.leave_type.code.lower() # e.g. 'cl' ya 'el'
-        
-        # Agar leave type CL, EL ya SL hai, toh attendance se count karo
-        if att_status in ['cl', 'el', 'sl']:
+        # 4b. Direct Attendance se aane wali CL / EL / LWP / leave
+        att_status = policy.leave_type.code.lower()  # e.g. 'cl' ya 'el'
+
+        if att_status in ['cl', 'el', 'sl', 'lwp']:
             direct_attendance_count = Attendance.objects.filter(
                 employee=employee,
                 date__range=[year_start, year_end],
-                status__iexact=att_status  # iexact case-insensitive match karega
+                status__iexact=att_status,
             ).count()
             used += Decimal(str(direct_attendance_count))
 

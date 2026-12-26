@@ -17,9 +17,9 @@ import {
   AlertCircle,
   CheckCircle2,
   FileText,
-  Calendar,
   Building2,
   History,
+  Check,
 } from "lucide-react";
 import {
   createFundReceipt,
@@ -45,14 +45,17 @@ export default function NewFundReceiptPage() {
   const [projectId, setProjectId] = useState<number | "">("");
   const [financialYear, setFinancialYear] = useState("2026-27");
   const [fundType, setFundType] = useState<FundType>("grant");
-  const [sourceFy, setSourceFy] = useState(""); // <-- Naya State
-  // Carry Forward auto-calculate states
-  const [cfBalance, setCfBalance] = useState<CarryForwardBalance | null>(null);
-  const [cfLoading, setCfLoading] = useState(false);
   const [receiptDate, setReceiptDate] = useState("");
   const [receiptRef, setReceiptRef] = useState("");
   const [amount, setAmount] = useState("");
   const [remarks, setRemarks] = useState("");
+
+  // Carry Forward states
+  const [isCarryForward, setIsCarryForward] = useState(false);
+  const [sourceFy, setSourceFy] = useState("");
+  const [cfBalance, setCfBalance] = useState<CarryForwardBalance | null>(null);
+  const [cfLoading, setCfLoading] = useState(false);
+  const [carryForwardAmount, setCarryForwardAmount] = useState("");
 
   // ============================================
   // LOAD PROJECTS
@@ -73,14 +76,14 @@ export default function NewFundReceiptPage() {
   }, []);
 
   // ============================================
-  // CARRY FORWARD — Auto-fetch balance & auto-fill amount
+  // CARRY FORWARD — Auto-fetch balance
   // ============================================
 
   useEffect(() => {
     async function fetchCarryForwardBalance() {
-      // Sirf tab chalay jab carry forward + project + sourceFy sab set hon
-      if (fundType !== "carry_forward" || !projectId || !sourceFy) {
+      if (!isCarryForward || !projectId || !sourceFy) {
         setCfBalance(null);
+        setCarryForwardAmount("");
         return;
       }
 
@@ -91,23 +94,23 @@ export default function NewFundReceiptPage() {
           sourceFy
         );
         setCfBalance(balance);
-
-        // Amount auto-fill karo (agar available > 0 hai)
+        // Pre-fill Carry Forward Amount input
         if (balance.available_to_carry_forward > 0) {
-          setAmount(String(balance.available_to_carry_forward));
+          setCarryForwardAmount(String(balance.available_to_carry_forward));
         } else {
-          setAmount("");
+          setCarryForwardAmount("");
         }
       } catch (err: any) {
         console.error("Carry forward balance fetch failed:", err);
         setCfBalance(null);
+        setCarryForwardAmount("");
       } finally {
         setCfLoading(false);
       }
     }
 
     fetchCarryForwardBalance();
-  }, [fundType, projectId, sourceFy]);
+  }, [isCarryForward, projectId, sourceFy]);
 
   // ============================================
   // FY OPTIONS
@@ -124,6 +127,14 @@ export default function NewFundReceiptPage() {
     "2029-30",
   ];
 
+  const normalFundTypes = Object.entries(FUND_TYPE_LABELS).filter(
+    ([key]) => key !== "carry_forward"
+  );
+
+  // Total = New Amount + Carry Forward Amount
+  const totalAmount =
+    (parseFloat(amount) || 0) + (parseFloat(carryForwardAmount) || 0);
+
   // ============================================
   // SUBMIT
   // ============================================
@@ -132,29 +143,28 @@ export default function NewFundReceiptPage() {
     setError("");
     setSuccess("");
 
-    // Validation
     if (!projectId) {
-      setError("Project select karo.");
+      setError("Please select a project.");
       return;
     }
     if (!financialYear) {
-      setError("Financial Year zaroori hai.");
+      setError("Financial Year is required.");
       return;
     }
-    if (fundType === "carry_forward" && !sourceFy) {
-      setError("Carry Forward ke liye Source Year select karna zaroori hai.");
+    if (isCarryForward && !sourceFy) {
+      setError("Please select Source Financial Year for Carry Forward.");
       return;
     }
     if (!receiptDate) {
-      setError("Receipt Date zaroori hai.");
+      setError("Receipt Date is required.");
       return;
     }
     if (!receiptRef.trim()) {
-      setError("Reference No. zaroori hai.");
+      setError("Reference No. is required.");
       return;
     }
     if (!amount || parseFloat(amount) <= 0) {
-      setError("Amount zaroori hai (0 se zyada).");
+      setError("New Amount must be greater than 0.");
       return;
     }
 
@@ -165,17 +175,20 @@ export default function NewFundReceiptPage() {
         financial_year: financialYear,
         receipt_date: receiptDate,
         receipt_reference_no: receiptRef.trim(),
-        fund_type: fundType,
+        fund_type: isCarryForward ? "carry_forward" : fundType,
         amount_received: parseFloat(amount),
+        carry_forward_amount: isCarryForward
+          ? parseFloat(carryForwardAmount) || 0
+          : 0,
         remarks: remarks,
       };
 
-      if (fundType === "carry_forward") {
+      if (isCarryForward) {
         payload.source_financial_year = sourceFy;
       }
 
       const created = await createFundReceipt(payload);
-      setSuccess("Fund Receipt successfully create ho gaya! 🎉");
+      setSuccess("Fund Receipt created successfully! 🎉");
 
       setTimeout(() => {
         router.push(`/funds/${created.id}`);
@@ -188,7 +201,7 @@ export default function NewFundReceiptPage() {
 
   return (
     <AppLayout>
-      <div className="space-y-6 max-w-3xl mx-auto">
+      <div className="space-y-6 max-w-3xl mx-auto pb-10">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
@@ -247,7 +260,7 @@ export default function NewFundReceiptPage() {
                 Project Selection
               </h2>
               <p className="text-xs text-slate-500">
-                Kis project ka fund hai
+                Select the project for this fund
               </p>
             </div>
           </div>
@@ -286,9 +299,7 @@ export default function NewFundReceiptPage() {
               <h2 className="text-lg font-bold text-slate-800">
                 Receipt Information
               </h2>
-              <p className="text-xs text-slate-500">
-                Fund details
-              </p>
+              <p className="text-xs text-slate-500">Fund details</p>
             </div>
           </div>
 
@@ -328,42 +339,82 @@ export default function NewFundReceiptPage() {
                   boxShadow:
                     "inset 3px 3px 6px #b8bcc2, inset -3px -3px 6px #ffffff",
                 }}
+                disabled={isCarryForward}
               >
-                {Object.entries(FUND_TYPE_LABELS).map(([key, label]) => (
+                {normalFundTypes.map(([key, label]) => (
                   <option key={key} value={key}>
                     {label}
                   </option>
                 ))}
               </select>
+              {isCarryForward && (
+                <p className="text-[10px] text-amber-700 pl-2">
+                  Carry Forward mode active — Fund Type is locked
+                </p>
+              )}
             </div>
 
-            {/* Source Financial Year (Conditional) */}
-            {fundType === "carry_forward" && (
+            {/* Carry Forward Checkbox */}
+            <div className="md:col-span-2 mt-1">
+              <label
+                className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors ${
+                  isCarryForward
+                    ? "bg-amber-50 border border-amber-300"
+                    : "bg-slate-50 border border-slate-200 hover:border-amber-200"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={isCarryForward}
+                  onChange={(e) => {
+                    setIsCarryForward(e.target.checked);
+                    if (!e.target.checked) {
+                      setSourceFy("");
+                      setCfBalance(null);
+                      setCarryForwardAmount("");
+                    }
+                  }}
+                  className="h-5 w-5 rounded accent-amber-600 cursor-pointer"
+                />
+                <div className="flex-1">
+                  <p className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                    <History className="h-4 w-4 text-amber-600" />
+                    Did this project have an unspent balance from a previous financial year?
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    Check → select Source FY → unspent balance will be shown below
+                  </p>
+                </div>
+                {isCarryForward && (
+                  <Check className="h-5 w-5 text-amber-600" />
+                )}
+              </label>
+            </div>
+
+            {/* Source Financial Year */}
+            {isCarryForward && (
               <div className="space-y-1.5 md:col-span-2 p-3 rounded-xl bg-amber-50 border border-amber-200">
                 <label className="text-amber-800 font-bold text-xs pl-2 flex items-center gap-1.5">
                   <History className="h-3.5 w-3.5" />
-                  Source Financial Year *
+                  Source Financial Year * (year of the unspent balance)
                 </label>
                 <select
                   value={sourceFy}
                   onChange={(e) => setSourceFy(e.target.value)}
                   className="w-full h-11 px-4 rounded-xl bg-white text-sm text-slate-700 border border-amber-300 outline-none"
                 >
-                  <option value="">Select Year (jis saal ka paisa bacha hai)</option>
+                  <option value="">Select Year</option>
                   {fyOptions.map((fy) => (
                     <option key={fy} value={fy}>
                       {fy}
                     </option>
                   ))}
                 </select>
-                <p className="text-[10px] text-amber-700 pl-2 pt-1">
-                  Ye paisa pichle financial year se transfer kiya ja raha hai.
-                </p>
               </div>
             )}
 
             {/* Carry Forward Balance Loading */}
-            {fundType === "carry_forward" && cfLoading && (
+            {isCarryForward && cfLoading && (
               <div className="md:col-span-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <p className="text-xs text-slate-600 font-medium">
                   ⏳ Calculating unspent balance...
@@ -372,7 +423,7 @@ export default function NewFundReceiptPage() {
             )}
 
             {/* Carry Forward Balance Breakdown */}
-            {fundType === "carry_forward" && cfBalance && !cfLoading && (
+            {isCarryForward && cfBalance && !cfLoading && (
               <div className="md:col-span-2 p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
                 <p className="text-xs text-emerald-900 font-bold uppercase tracking-wide">
                   Source FY Balance Breakdown
@@ -413,15 +464,49 @@ export default function NewFundReceiptPage() {
                     ₹{cfBalance.available_to_carry_forward.toLocaleString("en-IN")}
                   </span>
                 </div>
-                {cfBalance.available_to_carry_forward > 0 && (
-                  <p className="text-[10px] text-emerald-700 pt-1">
-                    ✓ Amount field me auto-fill ho gaya hai. Aap manually edit bhi kar sakte hain.
-                  </p>
-                )}
                 {cfBalance.available_to_carry_forward === 0 && (
                   <p className="text-[10px] text-amber-700 pt-1">
-                    ⚠️ Is source FY me koi unspent balance nahi hai.
+                    ⚠️ No unspent balance available from this source FY.
                   </p>
+                )}
+
+                {/* ✅ Head-wise breakdown from Source FY */}
+                {cfBalance.head_wise && cfBalance.head_wise.length > 0 && (
+                  <div className="mt-3 pt-3 border-t border-emerald-200">
+                    <p className="text-[10px] font-bold text-emerald-900 uppercase mb-2">
+                      Source FY Head-wise Breakdown
+                    </p>
+                    <div className="space-y-1 max-h-48 overflow-y-auto">
+                      {cfBalance.head_wise.map((h) => (
+                        <div
+                          key={h.budget_head}
+                          className="flex justify-between items-center text-[10px] py-1.5 px-2 rounded bg-white/60"
+                        >
+                          <div className="flex-1 min-w-0">
+                            <span className="font-semibold text-slate-700 truncate">
+                              {h.budget_head_name}
+                            </span>
+                            <span className="text-slate-400 ml-1">
+                              ({h.budget_head_code})
+                            </span>
+                          </div>
+                          <div className="text-right flex-shrink-0 ml-2">
+                            <span className="text-slate-600">
+                              ₹{h.allocated.toLocaleString("en-IN")}
+                            </span>
+                            {h.spent > 0 && (
+                              <span className="text-red-600 ml-1">
+                                - ₹{h.spent.toLocaleString("en-IN")}
+                              </span>
+                            )}
+                            <span className="font-bold text-emerald-700 ml-2">
+                              = ₹{h.balance.toLocaleString("en-IN")}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -446,11 +531,34 @@ export default function NewFundReceiptPage() {
               required
             />
 
-            {/* Amount */}
+            {/* Carry Forward Amount input */}
+            {isCarryForward && (
+              <div className="md:col-span-2">
+                <NeoInput
+                  id="carry_forward_amount"
+                  label="Carry Forward Amount (₹) — from previous FY"
+                  type="number"
+                  placeholder="e.g., 4969850"
+                  value={carryForwardAmount}
+                  onChange={(e) => setCarryForwardAmount(e.target.value)}
+                />
+                {cfBalance && (
+                  <p className="text-[10px] text-emerald-700 pl-2 mt-1">
+                    Suggested: ₹{cfBalance.available_to_carry_forward.toLocaleString("en-IN")} (editable)
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* New Amount input */}
             <div className="md:col-span-2">
               <NeoInput
                 id="amount"
-                label="Amount Received (₹) *"
+                label={
+                  isCarryForward
+                    ? "New Amount Received (₹) * — fresh receipt for this FY"
+                    : "Amount Received (₹) *"
+                }
                 type="number"
                 placeholder="e.g., 500000"
                 value={amount}
@@ -458,6 +566,27 @@ export default function NewFundReceiptPage() {
                 required
               />
             </div>
+
+            {/* TOTAL AMOUNT display */}
+            {isCarryForward && (
+              <div className="md:col-span-2 p-4 rounded-xl bg-indigo-50 border-2 border-indigo-300">
+                <div className="flex justify-between items-center">
+                  <div>
+                    <p className="text-xs font-bold text-indigo-900 uppercase tracking-wide">
+                      Total Amount (Carry Forward + New)
+                    </p>
+                    <p className="text-[10px] text-indigo-700 mt-0.5">
+                      ₹{(parseFloat(carryForwardAmount) || 0).toLocaleString("en-IN")}
+                      {" + "}
+                      ₹{(parseFloat(amount) || 0).toLocaleString("en-IN")}
+                    </p>
+                  </div>
+                  <p className="text-2xl font-bold text-indigo-800">
+                    ₹{totalAmount.toLocaleString("en-IN")}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Remarks */}
             <div className="md:col-span-2">

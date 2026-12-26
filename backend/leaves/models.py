@@ -110,9 +110,12 @@ class Attendance(models.Model):
         ("present", "Present"),
         ("absent", "Absent"),
         ("half_day", "Half Day"),
-        ("leave", "On Leave"),
-        ("holiday", "Holiday"),
         ("wfh", "Work From Home"),
+        ("cl", "Casual Leave"),
+        ("el", "Earned Leave"),
+        ("lwp", "Leave Without Pay"),
+        ("leave", "Other Leave"),
+        ("holiday", "Holiday"),
     ]
 
     employee = models.ForeignKey("employees.Employee", on_delete=models.CASCADE, related_name="attendance_records")

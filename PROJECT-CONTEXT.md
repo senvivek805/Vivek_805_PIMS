@@ -661,3 +661,63 @@ notepad PROJECT-CONTEXT.md
 - [ ] **Carry Forward end-to-end test** — `/funds/new` pe Carry Forward select karke green box + auto-fill verify karo (agar abhi tak nahi kiya)
 - [ ] **Leave Balance Calculation Fix** — 29 Oct se pending: joining date pro-rata CL/EL, 20-day EL attendance condition
 - [ ] Service Completion ↔ UC Documents linking (19 Oct se pending)
+
+## ✅ Aaj Ka Kaam (26 Dec 2026)
+
+### Attendance Module — Bug Fixes & Enhancements
+- [x] `BulkAttendanceView` bulletproof banaya — date normalize (DD/MM/YYYY, YYYY-MM-DD, ISO) + invalid status skip + valid_statuses model se auto-detect
+- [x] `Attendance.STATUS_CHOICES` me `cl`, `el`, `lwp` add kiye (pehle sirf present/absent/half_day/leave/holiday/wfh the)
+- [x] `AttendanceSerializer` me `date` field format `%Y-%m-%d` force kiya (frontend matching ke liye)
+- [x] Frontend attendance page:
+  - `fetchAllAttendancePages()` helper — pagination fix (`page_size=100` + all pages loop)
+  - `normalizeDate()` helper — dono formats handle
+  - Save ke baad `await loadAttendance()` — stale UI fix
+  - Month + Year alag-alag dropdowns (bar-bar click ki zaroorat nahi)
+  - `isEditing` default `true` — breakup/edit mode direct ON
+- [x] EL calculation me `holiday` bhi count hota hai (20 days attendance + holiday condition)
+- [x] Leave Balances page me `AppLayout` wrap + Back button add
+
+### Carry Forward Feature — Complete (End-to-End)
+- [x] Backend `FundReceipt` model me `carry_forward_amount` field add + `total_amount` property
+- [x] `FundReceiptListSerializer`, `FundReceiptCreateUpdateSerializer`, `FundReceiptDetailSerializer` — carry_forward_amount + total_amount + source_financial_year
+- [x] `fund_breakup_bulk_save` validation ab `amount_received + carry_forward_amount` (total) ke against
+- [x] `fund_receipt_stats` — total_amount ab New + CF
+- [x] `budget_overview` — `total_new_received`, `total_carry_forward`, `fy_wise_new_cf` array add
+- [x] `carry_forward_balance` API — `head_wise` breakdown add (source FY ka kitna allocate/spent/balance)
+- [x] Frontend `funds.ts` — `CarryForwardHeadWise`, `FYWiseNewCFItem` interfaces + naye fields
+- [x] **New Fund Receipt form**:
+  - "Carry Forward" checkbox add (Fund Type dropdown se hata diya)
+  - Source FY select → green breakdown box + head-wise table
+  - Carry Forward Amount + New Amount alag inputs
+  - Total Amount (CF + New) indigo box live calculation
+- [x] **Edit Fund Receipt form** — same changes (CF checkbox, head-wise breakdown, amounts, total)
+- [x] **Fund Detail page**:
+  - Total Amount bada (New + CF)
+  - Split box: New + CF alag
+  - Budget Breakup "Received (Total)" + "New + Carry Forward" note
+  - Delete modal me total
+- [x] **Funds List page** (Option A — accounting style):
+  - Bada amount = New Received only
+  - Neeche chhota: `+ ₹X Carry Forward`
+  - Stats card "Total Funds Available" = New + CF
+- [x] **Breakup page**:
+  - Top pe Fund Amounts section (CF + New editable)
+  - Total Fund box live calculation
+  - CF rows pre-filled (source FY head-wise) — editable amount
+  - Head select → CF balance auto-fill + dropdown me CF hint
+  - Duplicate head prevention
+  - Save pe pehle receipt amounts update, phir breakups save
+- [x] **Budget Overview page**:
+  - Total Received card me New + CF breakdown
+  - Naya Bar Chart: "FY-wise New vs Carry Forward"
+  - FY-wise Summary table me New Received + Carry Forward columns
+
+### Other Fixes
+- [x] `budget/overview/page.tsx` — duplicate key warning fix (`key={`${proj.project_id}-${idx}`}`)
+- [x] `budget_head_list` — POST support add (naya budget head create ke liye)
+
+### ⏳ Kal Ka Plan (Pending)
+- [ ] **Reports Module me Carry Forward add karna** — Fund Utilization, Bill & Payments, Vendor Payments, Project Summary reports me New + CF breakdown
+- [ ] **UC (Utilization Certificate)** me Carry Forward ka effect
+- [ ] **Leave Balance Calculation Fix** (29 Oct se pending) — joining date pro-rata CL/EL, 20-day EL attendance condition
+- [ ] Service Completion ↔ UC Documents linking (19 Oct se pending)

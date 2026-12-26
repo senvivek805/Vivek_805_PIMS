@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { NeoCard, NeoButton, NeoIconBox } from "@/components/neumorphism";
-import { UserCheck, Loader2, Save, ChevronLeft, ChevronRight, Calendar as CalendarIcon } from "lucide-react";
+import { UserCheck, Loader2, Save } from "lucide-react";
 import { fetchWithCsrf } from "@/lib/api/csrf";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -21,25 +21,82 @@ const STATUS_OPTIONS = [
   { value: "holiday", label: "Holiday (H)" },
 ];
 
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+
+const YEARS = Array.from({ length: 16 }, (_, i) => 2020 + i);
+
+// Helper: normalize any date string to YYYY-MM-DD
+function normalizeDate(raw: any): string {
+  if (!raw) return "";
+  const s = String(raw).trim();
+
+  if (s.includes("T")) return s.split("T")[0];
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) {
+    const [dd, mm, yyyy] = s.split("/");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  if (/^\d{2}-\d{2}-\d{4}$/.test(s)) {
+    const [dd, mm, yyyy] = s.split("-");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  try {
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+  } catch (e) {}
+
+  return "";
+}
+
+// Helper: saare pages fetch karo (pagination fix)
+async function fetchAllAttendancePages(url: string): Promise<any[]> {
+  let allRecords: any[] = [];
+  let nextUrl: string | null = url;
+  let safety = 0;
+
+  while (nextUrl && safety < 20) {
+    const res: any = await fetchWithCsrf<any>(nextUrl);
+    const records = res.results || res || [];
+    allRecords = allRecords.concat(records);
+    nextUrl = res.next || null;
+    safety++;
+  }
+
+  return allRecords;
+}
+
 export default function AttendancePage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [selectedEmp, setSelectedEmp] = useState<string>("");
-  const [currentDate, setCurrentDate] = useState(new Date());
-  
+
+  const now = new Date();
+  const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
+
   const [attendanceData, setAttendanceData] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // 1. Load Employees List
+  // 1. Load Employees
   useEffect(() => {
     async function loadEmployees() {
       try {
         const res = await fetchWithCsrf<any>(`${API_BASE_URL}/employees/?format=json`);
         const emps = res.results || res || [];
         setEmployees(emps);
-        if (emps.length > 0) {
-          setSelectedEmp(emps[0].id.toString());
-        }
+        if (emps.length > 0) setSelectedEmp(emps[0].id.toString());
       } catch (err) {
         console.error("Failed to load employees", err);
       }
@@ -47,95 +104,105 @@ export default function AttendancePage() {
     loadEmployees();
   }, []);
 
-  // 2. Load Attendance for selected Employee & Month
+  // 2. Load Attendance when emp/month/year changes
   useEffect(() => {
     if (!selectedEmp) return;
-    
-    async function loadAttendance() {
-      setLoading(true);
-      try {
-        const year = currentDate.getFullYear();
-        const month = currentDate.getMonth() + 1;
-        const res = await fetchWithCsrf<any>(`${API_BASE_URL}/attendance/?employee=${selectedEmp}&year=${year}&month=${month}&format=json`);
-        const records = res.results || res || [];
-        
-        const dataMap: Record<string, string> = {};
-        records.forEach((rec: any) => {
-          dataMap[rec.date] = rec.status;
-        });
-
-        // Auto-fill weekends as holiday
-        const daysInMonth = new Date(year, month, 0).getDate();
-        for (let i = 1; i <= daysInMonth; i++) {
-          const dayStr = i.toString().padStart(2, "0");
-          const monthStr = month.toString().padStart(2, "0");
-          const dStr = `${year}-${monthStr}-${dayStr}`;
-          const d = new Date(year, month - 1, i);
-          if ((d.getDay() === 0 || d.getDay() === 6) && !dataMap[dStr]) {
-            dataMap[dStr] = "holiday";
-          }
-        }
-
-        setAttendanceData(dataMap);
-      } catch (err) {
-        console.error("Failed to load attendance", err);
-      } finally {
-        setLoading(false);
-      }
-    }
     loadAttendance();
-  }, [selectedEmp, currentDate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedEmp, selectedMonth, selectedYear]);
 
-  const handlePrevMonth = () => {
-    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1));
-  };
+  async function loadAttendance() {
+    if (!selectedEmp) return;
+    setLoading(true);
+    try {
+      // page_size=100 + all pages loop — taaki 30 din ke saare records aayein
+      const baseUrl = `${API_BASE_URL}/attendance/?employee=${selectedEmp}&year=${selectedYear}&month=${selectedMonth}&page_size=100&format=json`;
+      const records = await fetchAllAttendancePages(baseUrl);
 
-  const handleNextMonth = () => {
-    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1));
-  };
+      const dataMap: Record<string, string> = {};
 
-  const daysInMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
-  const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+      records.forEach((rec: any) => {
+        const key = normalizeDate(rec.date);
+        if (key) dataMap[key] = rec.status;
+      });
+
+      // Weekends auto holiday (sirf UI ke liye)
+      const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
+      for (let i = 1; i <= daysInMonth; i++) {
+        const dayStr = i.toString().padStart(2, "0");
+        const monthStr = selectedMonth.toString().padStart(2, "0");
+        const dStr = `${selectedYear}-${monthStr}-${dayStr}`;
+        const d = new Date(selectedYear, selectedMonth - 1, i);
+        if ((d.getDay() === 0 || d.getDay() === 6) && !dataMap[dStr]) {
+          dataMap[dStr] = "holiday";
+        }
+      }
+
+      setAttendanceData(dataMap);
+    } catch (err) {
+      console.error("Failed to load attendance", err);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   const handleStatusChange = (dateStr: string, status: string) => {
     setAttendanceData(prev => ({ ...prev, [dateStr]: status }));
   };
 
+  // 3. Save + reload
   const handleSave = async () => {
     if (!selectedEmp) return;
     setSaving(true);
     try {
+      const cleanRecords: Record<string, string> = {};
+      Object.entries(attendanceData).forEach(([date, status]) => {
+        if (status && status !== "") {
+          cleanRecords[date] = status;
+        }
+      });
+
       const payload = {
         employee_id: selectedEmp,
-        year: currentDate.getFullYear(),
-        month: currentDate.getMonth() + 1,
-        records: attendanceData
+        year: selectedYear,
+        month: selectedMonth,
+        records: cleanRecords,
       };
-      
-      await fetchWithCsrf(`${API_BASE_URL}/attendance/bulk/?format=json`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
+
+      const res = await fetchWithCsrf<any>(
+        `${API_BASE_URL}/attendance/bulk/?format=json`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      console.log("Bulk save response:", res);
+
+      // Fresh reload from DB
+      await loadAttendance();
+
       alert("Attendance saved successfully! Leave balances have been updated.");
-    } catch (err) {
-      console.error(err);
-      alert("Failed to save attendance.");
+    } catch (err: any) {
+      console.error("Save error:", err);
+      alert("Failed to save attendance: " + (err.message || "Unknown error"));
     } finally {
       setSaving(false);
     }
   };
 
-  // Generate days array for the selected month
+  // Days list
+  const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
   const days = [];
   for (let i = 1; i <= daysInMonth; i++) {
     const dayStr = i.toString().padStart(2, "0");
-    const monthStr = (currentDate.getMonth() + 1).toString().padStart(2, "0");
-    const dateStr = `${currentDate.getFullYear()}-${monthStr}-${dayStr}`;
-    
-    const d = new Date(currentDate.getFullYear(), currentDate.getMonth(), i);
+    const monthStr = selectedMonth.toString().padStart(2, "0");
+    const dateStr = `${selectedYear}-${monthStr}-${dayStr}`;
+
+    const d = new Date(selectedYear, selectedMonth - 1, i);
     const dayOfWeek = d.getDay();
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6; // Sunday or Saturday
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
 
     days.push({ day: i, dateStr, isWeekend });
   }
@@ -143,7 +210,6 @@ export default function AttendancePage() {
   return (
     <AppLayout>
       <div className="max-w-6xl mx-auto space-y-6 pb-20">
-        
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -166,36 +232,53 @@ export default function AttendancePage() {
         </div>
 
         {/* Controls */}
-        <NeoCard className="p-4 flex flex-wrap items-center gap-6">
-          <div className="flex-1 min-w-[250px]">
+        <NeoCard className="p-4 flex flex-wrap items-center gap-4">
+          <div className="flex-1 min-w-[220px]">
             <label className="block text-xs font-bold text-slate-500 mb-1">Select Employee</label>
-            <select 
+            <select
               className="w-full h-11 px-4 rounded-xl bg-[#e0e5ec] text-slate-800 font-medium border-none outline-none focus:ring-2 focus:ring-blue-500"
               style={{ boxShadow: "inset 4px 4px 8px #b8bcc2, inset -4px -4px 8px #ffffff" }}
               value={selectedEmp}
               onChange={(e) => setSelectedEmp(e.target.value)}
             >
               {employees.map(emp => (
-                <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>
+                <option key={emp.id} value={emp.id}>
+                  {emp.full_name} ({emp.employee_code})
+                </option>
               ))}
             </select>
           </div>
 
-          <div className="flex items-center gap-4 bg-[#e0e5ec] p-2 rounded-xl" style={{ boxShadow: "4px 4px 8px #b8bcc2, -4px -4px 8px #ffffff" }}>
-            <button onClick={handlePrevMonth} className="p-2 hover:bg-slate-200 rounded-lg text-slate-600 transition-colors">
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <div className="flex items-center gap-2 font-bold text-slate-700 min-w-[140px] justify-center">
-              <CalendarIcon className="h-4 w-4 text-blue-500" />
-              {monthNames[currentDate.getMonth()]} {currentDate.getFullYear()}
-            </div>
-            <button onClick={handleNextMonth} className="p-2 hover:bg-slate-200 rounded-lg text-slate-600 transition-colors">
-              <ChevronRight className="h-5 w-5" />
-            </button>
+          <div className="min-w-[160px]">
+            <label className="block text-xs font-bold text-slate-500 mb-1">Month</label>
+            <select
+              className="w-full h-11 px-4 rounded-xl bg-[#e0e5ec] text-slate-800 font-medium border-none outline-none focus:ring-2 focus:ring-blue-500"
+              style={{ boxShadow: "inset 4px 4px 8px #b8bcc2, inset -4px -4px 8px #ffffff" }}
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(Number(e.target.value))}
+            >
+              {MONTH_NAMES.map((m, idx) => (
+                <option key={idx + 1} value={idx + 1}>{m}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="min-w-[120px]">
+            <label className="block text-xs font-bold text-slate-500 mb-1">Year</label>
+            <select
+              className="w-full h-11 px-4 rounded-xl bg-[#e0e5ec] text-slate-800 font-medium border-none outline-none focus:ring-2 focus:ring-blue-500"
+              style={{ boxShadow: "inset 4px 4px 8px #b8bcc2, inset -4px -4px 8px #ffffff" }}
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+            >
+              {YEARS.map(y => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
           </div>
         </NeoCard>
 
-        {/* Attendance Grid */}
+        {/* Grid */}
         {loading ? (
           <div className="flex justify-center py-20">
             <Loader2 className="h-10 w-10 animate-spin text-emerald-600" />
@@ -204,31 +287,43 @@ export default function AttendancePage() {
           <NeoCard className="p-6">
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
               {days.map(({ day, dateStr, isWeekend }) => (
-                <div 
-                  key={dateStr} 
-                  className={`flex items-center justify-between p-3 rounded-xl border border-white/40 transition-colors ${isWeekend ? 'bg-red-50/50' : 'bg-white/30'}`}
+                <div
+                  key={dateStr}
+                  className={`flex items-center justify-between p-3 rounded-xl border border-white/40 transition-colors ${
+                    isWeekend ? "bg-red-50/50" : "bg-white/30"
+                  }`}
                 >
                   <div className="flex flex-col">
-                    <span className={`text-sm font-bold ${isWeekend ? 'text-red-500' : 'text-slate-700'}`}>{day}</span>
+                    <span className={`text-sm font-bold ${isWeekend ? "text-red-500" : "text-slate-700"}`}>
+                      {day}
+                    </span>
                     <span className="text-[10px] text-slate-400 uppercase font-semibold">
-                      {new Date(dateStr).toLocaleDateString('en-US', { weekday: 'short' })}
+                      {new Date(dateStr).toLocaleDateString("en-US", { weekday: "short" })}
                     </span>
                   </div>
-                  
+
                   <select
                     disabled={isWeekend}
                     className={`h-9 px-2 rounded-lg text-xs font-semibold border-none outline-none focus:ring-2 focus:ring-blue-400 ${
-                      isWeekend ? 'bg-slate-300 text-slate-500 cursor-not-allowed opacity-70' :
-                      attendanceData[dateStr] === 'present' ? 'bg-green-100 text-green-700' :
-                      attendanceData[dateStr] === 'absent' ? 'bg-red-100 text-red-700' :
-                      attendanceData[dateStr] === 'half_day' ? 'bg-yellow-100 text-yellow-700' :
-                      attendanceData[dateStr] === 'cl' ? 'bg-orange-100 text-orange-700' :
-                      attendanceData[dateStr] === 'el' ? 'bg-indigo-100 text-indigo-700' :
-                      attendanceData[dateStr] === 'lwp' ? 'bg-rose-100 text-rose-700' :
-                      attendanceData[dateStr] === 'leave' ? 'bg-purple-100 text-purple-700' :
-                      'bg-slate-200/50 text-slate-600'
+                      isWeekend
+                        ? "bg-slate-300 text-slate-500 cursor-not-allowed opacity-70"
+                        : attendanceData[dateStr] === "present"
+                        ? "bg-green-100 text-green-700"
+                        : attendanceData[dateStr] === "absent"
+                        ? "bg-red-100 text-red-700"
+                        : attendanceData[dateStr] === "half_day"
+                        ? "bg-yellow-100 text-yellow-700"
+                        : attendanceData[dateStr] === "cl"
+                        ? "bg-orange-100 text-orange-700"
+                        : attendanceData[dateStr] === "el"
+                        ? "bg-indigo-100 text-indigo-700"
+                        : attendanceData[dateStr] === "lwp"
+                        ? "bg-rose-100 text-rose-700"
+                        : attendanceData[dateStr] === "leave"
+                        ? "bg-purple-100 text-purple-700"
+                        : "bg-slate-200/50 text-slate-600"
                     }`}
-                    value={isWeekend ? "holiday" : (attendanceData[dateStr] || "")}
+                    value={isWeekend ? "holiday" : attendanceData[dateStr] || ""}
                     onChange={(e) => handleStatusChange(dateStr, e.target.value)}
                   >
                     {STATUS_OPTIONS.map(opt => (
