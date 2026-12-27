@@ -355,7 +355,7 @@ def fund_breakup_bulk_save(request, receipt_id):
 
 
 # ============================================
-# BUDGET OVERVIEW — FY-wise & Project-wise (WITH NEW + CF BREAKDOWN)
+# BUDGET OVERVIEW — Final (Ratio-based allocation)
 # ============================================
 
 @api_view(['GET'])
@@ -412,7 +412,6 @@ def budget_overview(request):
             'balance': float(allocated) - float(spent),
         })
 
-        # ✅ FY-wise New vs CF
         fy_wise_new_cf.append({
             'fy': fy_item,
             'new_received': float(fy_new),
@@ -453,9 +452,13 @@ def budget_overview(request):
             ),
         })
 
-    # Project-wise summary
+    # Project-wise summary — ratio-based allocation
     project_wise = []
-    project_ids = receipts.values_list('project_id', flat=True).distinct()
+    project_ids = (
+        receipts.order_by()
+        .values_list('project_id', flat=True)
+        .distinct()
+    )
 
     for pid in project_ids:
         if not pid:
@@ -463,33 +466,57 @@ def budget_overview(request):
         proj_receipts = receipts.filter(project_id=pid)
         proj = proj_receipts.first().project
 
-        received = proj_receipts.aggregate(
-            total=Sum(_total_amount_expr())
+        proj_new = proj_receipts.aggregate(
+            total=Sum('amount_received')
+        )['total'] or 0
+        proj_cf = proj_receipts.aggregate(
+            total=Sum('carry_forward_amount')
         )['total'] or 0
 
-        breakups = FundBreakup.objects.filter(
-            fund_receipt__in=proj_receipts,
-            is_deleted=False,
-        )
+        received = proj_new
 
-        allocated = breakups.aggregate(total=Sum('amount'))['total'] or 0
-        spent = breakups.aggregate(total=Sum('spent_amount'))['total'] or 0
+        allocated = 0
+        spent = 0
+
+        for r in proj_receipts:
+            r_new = float(r.amount_received or 0)
+            r_cf = float(r.carry_forward_amount or 0)
+            r_total = r_new + r_cf
+
+            if r_total == 0:
+                continue
+
+            r_breakups = FundBreakup.objects.filter(
+                fund_receipt=r,
+                is_deleted=False,
+            )
+            b_sum = r_breakups.aggregate(total=Sum('amount'))['total'] or 0
+            b_spent = r_breakups.aggregate(total=Sum('spent_amount'))['total'] or 0
+
+            if r.fund_type == 'carry_forward' and r_cf > 0:
+                new_ratio = r_new / r_total
+                allocated += float(b_sum) * new_ratio
+                spent += float(b_spent) * new_ratio
+            else:
+                allocated += float(b_sum)
+                spent += float(b_spent)
+
+        allocated = round(allocated, 2)
+        spent = round(spent, 2)
 
         project_wise.append({
             'project_id': pid,
             'project_code': proj.project_code if proj else '—',
             'project_name': proj.project_name if proj else '—',
             'received': float(received),
+            'new_received': float(proj_new),
+            'carry_forward': float(proj_cf),
             'allocated': float(allocated),
             'spent': float(spent),
             'balance': float(allocated) - float(spent),
         })
 
     # Totals
-    total_received = receipts.aggregate(
-        total=Sum(_total_amount_expr())
-    )['total'] or 0
-
     total_new_received = receipts.aggregate(
         total=Sum('amount_received')
     )['total'] or 0
@@ -498,26 +525,48 @@ def budget_overview(request):
         total=Sum('carry_forward_amount')
     )['total'] or 0
 
-    total_breakups = FundBreakup.objects.filter(
-        fund_receipt__in=receipts,
-        is_deleted=False,
-    )
-    total_allocated = total_breakups.aggregate(total=Sum('amount'))['total'] or 0
-    total_spent = total_breakups.aggregate(
-        total=Sum('spent_amount')
-    )['total'] or 0
+    total_received = total_new_received
+
+    total_allocated = 0
+    total_spent = 0
+
+    for receipt in receipts:
+        r_new = float(receipt.amount_received or 0)
+        r_cf = float(receipt.carry_forward_amount or 0)
+        r_total = r_new + r_cf
+
+        if r_total == 0:
+            continue
+
+        receipt_breakups = FundBreakup.objects.filter(
+            fund_receipt=receipt,
+            is_deleted=False,
+        )
+        breakup_sum = receipt_breakups.aggregate(total=Sum('amount'))['total'] or 0
+        breakup_spent = receipt_breakups.aggregate(total=Sum('spent_amount'))['total'] or 0
+
+        if receipt.fund_type == 'carry_forward' and r_cf > 0:
+            new_ratio = r_new / r_total
+            total_allocated += float(breakup_sum) * new_ratio
+            total_spent += float(breakup_spent) * new_ratio
+        else:
+            total_allocated += float(breakup_sum)
+            total_spent += float(breakup_spent)
+
+    total_allocated = round(total_allocated, 2)
+    total_spent = round(total_spent, 2)
 
     return Response({
         'summary': {
             'total_received': float(total_received),
-            'total_new_received': float(total_new_received),      # ✅ NEW
-            'total_carry_forward': float(total_carry_forward),    # ✅ NEW
+            'total_new_received': float(total_new_received),
+            'total_carry_forward': float(total_carry_forward),
             'total_allocated': float(total_allocated),
             'total_spent': float(total_spent),
             'total_balance': float(total_allocated) - float(total_spent),
         },
         'fy_wise': fy_wise,
-        'fy_wise_new_cf': fy_wise_new_cf,                         # ✅ NEW
+        'fy_wise_new_cf': fy_wise_new_cf,
         'head_wise': head_wise,
         'project_wise': project_wise,
         'available_fys': list(all_fys),
@@ -525,23 +574,52 @@ def budget_overview(request):
 
 
 # ============================================
-# UC DATA API
+# UC DATA API — Dynamic FY-wise (UPDATED)
 # ============================================
 
 @api_view(['GET'])
 def project_uc_data(request, project_id):
+    """
+    GET /api/projects/<project_id>/uc-data/?financial_year=2026-27
+
+    Returns dynamic FY-wise UC data with:
+      C = received_during_year (selected FY's new amounts, head-wise)
+      D = carry_forward (selected FY's CF, head-wise)
+      E = total_fund = C + D
+      F,G,H... = fy_data (expenditure per FY, head-wise)
+      K = total_expenditure (sum of all FYs)
+      L = balance = E - (selected FY's expenditure)
+    """
     try:
         project = Project.objects.get(id=project_id, is_deleted=False)
     except Project.DoesNotExist:
         return Response({'error': 'Project not found'}, status=404)
 
-    fys = list(FundReceipt.objects.filter(
+    # Selected FY (optional — default latest)
+    selected_fy = request.query_params.get('financial_year', '')
+
+    # All FYs for this project (sorted)
+    all_fys = list(
+        FundReceipt.objects.filter(project=project, is_deleted=False)
+        .order_by()
+        .values_list('financial_year', flat=True)
+        .distinct()
+        .order_by('financial_year')
+    )
+
+    if not selected_fy and all_fys:
+        selected_fy = all_fys[-1]
+
+    # Sanctioned heads
+    sanctioned_heads = ProjectSanctionedHead.objects.filter(
         project=project, is_deleted=False
-    ).values_list('financial_year', flat=True).distinct().order_by('financial_year'))
+    )
+    sanctioned_map = {
+        sh.budget_head_id: float(sh.sanctioned_amount)
+        for sh in sanctioned_heads
+    }
 
-    sanctioned_heads = ProjectSanctionedHead.objects.filter(project=project, is_deleted=False)
-    sanctioned_map = {sh.budget_head_id: float(sh.sanctioned_amount) for sh in sanctioned_heads}
-
+    # All breakups
     breakups = FundBreakup.objects.filter(
         fund_receipt__project=project,
         is_deleted=False
@@ -561,17 +639,23 @@ def project_uc_data(request, project_id):
             continue
 
         head_name_lower = head.name.lower()
-        is_non_recurring = 'equipment' in head_name_lower or 'machinery' in head_name_lower
+        is_non_recurring = (
+            'equipment' in head_name_lower or 'machinery' in head_name_lower
+        )
         category = 'Non-Recurring' if is_non_recurring else 'Recurring'
 
         heads_dict[head_id] = {
             'head_id': head.id,
             'head_name': head.name,
+            'head_code': head.code,
             'category': category,
             'total_sanctioned': sanctioned_map.get(head_id, 0.0),
-            'fys': {}
+            'fys': {fy: {'allocated': 0, 'spent': 0} for fy in all_fys},
+            'received_during_year': 0,
+            'carry_forward': 0,
         }
 
+    # Populate head-wise allocated per FY
     for b in breakups:
         if not b.budget_head:
             continue
@@ -580,25 +664,54 @@ def project_uc_data(request, project_id):
             continue
 
         fy = b.fund_receipt.financial_year
-        if fy not in heads_dict[head_id]['fys']:
-            heads_dict[head_id]['fys'][fy] = {'allocated': 0, 'spent': 0}
+        if fy in heads_dict[head_id]['fys']:
+            heads_dict[head_id]['fys'][fy]['allocated'] += float(b.amount)
 
-        heads_dict[head_id]['fys'][fy]['allocated'] += float(b.amount)
+    # Populate C (received_during_year) & D (carry_forward) for selected FY
+    selected_fy_receipts = FundReceipt.objects.filter(
+        project=project,
+        financial_year=selected_fy,
+        is_deleted=False,
+    )
 
-    for head_id, data in heads_dict.items():
-        if data['total_sanctioned'] == 0:
-            total_alloc = sum(fy['allocated'] for fy in data['fys'].values())
-            data['total_sanctioned'] = total_alloc
+    for receipt in selected_fy_receipts:
+        r_breakups = FundBreakup.objects.filter(
+            fund_receipt=receipt,
+            is_deleted=False,
+        ).select_related('budget_head')
 
+        r_new = float(receipt.amount_received or 0)
+        r_cf = float(receipt.carry_forward_amount or 0)
+        r_total = r_new + r_cf
+
+        for b in r_breakups:
+            if not b.budget_head:
+                continue
+            head_id = b.budget_head_id
+            if head_id not in heads_dict:
+                continue
+
+            b_amount = float(b.amount or 0)
+
+            if receipt.fund_type == 'carry_forward' and r_cf > 0 and r_total > 0:
+                # Ratio split — CF portion vs New portion
+                cf_ratio = r_cf / r_total
+                new_ratio = r_new / r_total
+                heads_dict[head_id]['carry_forward'] += b_amount * cf_ratio
+                heads_dict[head_id]['received_during_year'] += b_amount * new_ratio
+            else:
+                heads_dict[head_id]['received_during_year'] += b_amount
+
+    # Populate spent per FY from BillEntry
     bills = BillEntry.objects.filter(
         project=project,
         status__in=['approved', 'paid'],
         is_deleted=False,
-        budget_head__isnull=False
+        budget_head__isnull=False,
     )
 
     for bill in bills:
-        head_id = bill.budget_head.id
+        head_id = bill.budget_head_id
         if head_id in heads_dict:
             year = bill.bill_date.year
             month = bill.bill_date.month
@@ -606,43 +719,91 @@ def project_uc_data(request, project_id):
             fy_str = f"{fy_start}-{str(fy_start + 1)[-2:]}"
 
             if fy_str in heads_dict[head_id]['fys']:
-                gross = float(bill.bill_amount) + float(bill.cgst_amount) + float(bill.sgst_amount) + float(bill.igst_amount) + float(bill.other_charges)
+                gross = (
+                    float(bill.bill_amount)
+                    + float(bill.cgst_amount)
+                    + float(bill.sgst_amount)
+                    + float(bill.igst_amount)
+                    + float(bill.other_charges)
+                )
                 heads_dict[head_id]['fys'][fy_str]['spent'] += gross
 
+    # Fallback total_sanctioned
+    for head_id, data in heads_dict.items():
+        if data['total_sanctioned'] == 0:
+            total_alloc = sum(fy['allocated'] for fy in data['fys'].values())
+            data['total_sanctioned'] = total_alloc
+
+    # Format response
     result_heads = []
     for head_id, data in heads_dict.items():
         fy_data = []
-        for fy in fys:
-            alloc = data['fys'].get(fy, {}).get('allocated', 0)
-            spent = data['fys'].get(fy, {}).get('spent', 0)
+        for fy in all_fys:
+            fy_info = data['fys'].get(fy, {'allocated': 0, 'spent': 0})
             fy_data.append({
                 'fy': fy,
-                'allocated': alloc,
-                'spent': spent,
-                'balance': alloc - spent
+                'allocated': fy_info['allocated'],
+                'spent': fy_info['spent'],
+                'balance': fy_info['allocated'] - fy_info['spent'],
             })
+
+        # K = total expenditure across all FYs
+        total_expenditure = sum(fy['spent'] for fy in fy_data)
+
+        # Selected FY expenditure (for L)
+        selected_fy_info = next(
+            (fy for fy in fy_data if fy['fy'] == selected_fy),
+            {'spent': 0},
+        )
+        current_year_exp = selected_fy_info.get('spent', 0)
+
+        # C, D, E
+        received_during = data['received_during_year']
+        cf = data['carry_forward']
+        total_fund = received_during + cf
+
+        # L = E - selected FY expenditure
+        balance = total_fund - current_year_exp
 
         result_heads.append({
             'head_id': head_id,
             'head_name': data['head_name'],
+            'head_code': data.get('head_code', ''),
             'category': data['category'],
             'total_sanctioned': data['total_sanctioned'],
-            'fy_data': fy_data
+            'total_allocated': sum(fy['allocated'] for fy in fy_data),  # ✅ ADDED
+            'received_during_year': received_during,
+            'carry_forward': cf,
+            'total_fund': total_fund,
+            'fy_data': fy_data,
+            'total_expenditure': total_expenditure,
+            'balance': balance,
         })
 
-    result_heads.sort(key=lambda x: (0 if 'Non-Recurring' in x['category'] else 1, x['head_name']))
+    result_heads.sort(
+        key=lambda x: (0 if 'Non-Recurring' in x['category'] else 1, x['head_name'])
+    )
 
     return Response({
         'project': {
             'id': project.id,
             'code': project.project_code,
             'name': project.project_name,
-            'pi': project.project_pis.first().name if hasattr(project, 'project_pis') and project.project_pis.exists() else (project.pis.first().name if hasattr(project, 'pis') and project.pis.exists() else "N/A"),
+            'pi': (
+                project.project_pis.first().name
+                if hasattr(project, 'project_pis') and project.project_pis.exists()
+                else (
+                    project.pis.first().name
+                    if hasattr(project, 'pis') and project.pis.exists()
+                    else "N/A"
+                )
+            ),
             'agency': project.agency.name if project.agency else "N/A",
-            'total_sanctioned_amount': float(project.total_sanctioned_amount or 0)
+            'total_sanctioned_amount': float(project.total_sanctioned_amount or 0),
         },
-        'fys': fys,
-        'heads': result_heads
+        'selected_fy': selected_fy,
+        'fys': all_fys,
+        'heads': result_heads,
     })
 
 

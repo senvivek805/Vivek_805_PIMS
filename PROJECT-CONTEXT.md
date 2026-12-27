@@ -721,3 +721,54 @@ notepad PROJECT-CONTEXT.md
 - [ ] **UC (Utilization Certificate)** me Carry Forward ka effect
 - [ ] **Leave Balance Calculation Fix** (29 Oct se pending) — joining date pro-rata CL/EL, 20-day EL attendance condition
 - [ ] Service Completion ↔ UC Documents linking (19 Oct se pending)
+## ✅ Aaj Ka Kaam (27 Dec 2026)
+
+### Budget Overview — Option C (Final)
+- [x] `budget_overview` me ratio-based allocation — CF receipt ke breakups ka sirf new portion count
+- [x] `total_received` = sirf New amounts (CF double count nahi)
+- [x] `total_allocated` = non-CF breakups + CF receipts ka new portion (ratio-based)
+- [x] `project_wise.received` = New only
+- [x] `project_wise.allocated` = ratio-based
+- [x] `fy_wise` me New + CF alag (sahi — us FY me available tha)
+- [x] Backend response verified:
+  - `total_received`: ₹52,00,001 (New only)
+  - `total_carry_forward`: ₹49,69,850 (alag info)
+  - `total_allocated`: ₹52,00,001 (ratio-based)
+  - `total_spent`: ₹30,150
+  - `total_balance`: ₹51,69,851
+
+### UC (Utilization Certificate) — Year-wise Dynamic
+- [x] Backend `project_uc_data` update — dynamic FY columns + `financial_year` query param
+- [x] Head-wise C/D/E/K/L:
+  - C = `received_during_year` (selected FY's new)
+  - D = `carry_forward` (selected FY's CF, ratio-based)
+  - E = `total_fund` = C + D
+  - F/G/H... = `fy_data` (har FY ka expenditure)
+  - K = `total_expenditure` (sum of all FYs)
+  - L = `balance` = E - (selected FY's spent)
+- [x] `total_allocated` field add (head-wise sum of fy_data allocated)
+- [x] Frontend `funds.ts` me UC types add (UCFYData, UCHeadData, UCDataResponse) + `getProjectUCData` function
+- [x] Frontend `uc/page.tsx` full rewrite:
+  - Dynamic FY columns (F, G, H...)
+  - Selected FY dropdown
+  - C/D/E columns + Total Sanctioned Fund column
+  - Balance = E - selected FY's spent
+  - Recurring / Non-Recurring / Grand Total rows
+- [x] `total_allocated` → `total_sanctioned` change (frontend me)
+
+### Database Clean Slate (Fresh Start)
+- [x] Saara data delete kiya (Projects, Fund Receipts, Breakups, Budget Categories, Heads, Materials, Vendors, Employees, POs, Bills, Leaves, Audit Logs, etc.)
+- [x] Naya Admin user banaya: `senvivek805` / `senvivek805@gmail.com` / superuser
+- [x] Database verified clean — sab counts = 0, sirf 1 user
+
+### ⏳ Kal Ka Plan (Pending)
+- [ ] **Budget Categories** banao (Admin se — Recurring, Non-Recurring)
+- [ ] **Budget Heads** banao (Admin se — Manpower, Travel, Equipment etc.)
+- [ ] **Project** banao — Total Sanctioned Amount + Sanctioned Heads Breakdown (sum = total)
+- [ ] **Fund Receipt** (New + CF) + **Fund Breakup** banao
+- [ ] **Bill Entry** banao
+- [ ] **UC test** karo — verify:
+  - Total Sanctioned Fund column = head-wise sanctioned
+  - Grand Total = Project Total Sanctioned Amount
+  - Expenditure columns — selected FY ke hisaab se sahi
+  - Balance = E - selected FY's spent

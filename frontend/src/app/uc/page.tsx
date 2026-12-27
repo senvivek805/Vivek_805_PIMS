@@ -6,19 +6,23 @@ import AppLayout from "@/components/layout/AppLayout";
 import { NeoCard, NeoButton, NeoIconBox } from "@/components/neumorphism";
 import { ArrowLeft, Printer, Loader2, FileCheck } from "lucide-react";
 import { getProjects, type Project } from "@/lib/api/projects";
-import { getProjectUCData, type UCDataResponse, type UCHeadData } from "@/lib/api/uc";
-import { formatCurrency } from "@/lib/api/funds";
+import {
+  getProjectUCData,
+  formatCurrency,
+  type UCDataResponse,
+  type UCHeadData,
+} from "@/lib/api/funds";
 
 export default function UtilizationCertificatePage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [selectedFY, setSelectedFY] = useState<string>("");
   const [ucData, setUcData] = useState<UCDataResponse | null>(null);
-  
+
   const [loading, setLoading] = useState(true);
   const [fetchingUC, setFetchingUC] = useState(false);
   const [error, setError] = useState("");
 
-  // 1. Load Projects initially
   useEffect(() => {
     async function loadProjects() {
       try {
@@ -37,7 +41,6 @@ export default function UtilizationCertificatePage() {
     loadProjects();
   }, []);
 
-  // 2. Load UC Data when project changes
   useEffect(() => {
     if (!selectedProjectId) return;
 
@@ -45,8 +48,14 @@ export default function UtilizationCertificatePage() {
       setFetchingUC(true);
       setError("");
       try {
-        const data = await getProjectUCData(Number(selectedProjectId));
+        const data = await getProjectUCData(
+          Number(selectedProjectId),
+          selectedFY || undefined
+        );
         setUcData(data);
+        if (!selectedFY && data.selected_fy) {
+          setSelectedFY(data.selected_fy);
+        }
       } catch (err: any) {
         setError(err.message || "Failed to load UC data");
         setUcData(null);
@@ -56,51 +65,46 @@ export default function UtilizationCertificatePage() {
       }
     }
     loadUC();
-  }, [selectedProjectId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProjectId, selectedFY]);
 
-  const handlePrint = () => {
-    window.print();
-  };
-
-  // Helper to calculate totals for a specific FY across all heads
-  const getFYTotal = (fyIndex: number, key: 'allocated' | 'spent' | 'balance') => {
-    if (!ucData) return 0;
-    return ucData.heads.reduce((sum, head) => sum + (head.fy_data[fyIndex]?.[key] || 0), 0);
-  };
-
-  // Helper to calculate grand totals across all FYs for a specific key
-  const getGrandTotal = (key: 'allocated' | 'spent' | 'balance') => {
-    if (!ucData) return 0;
-    return ucData.heads.reduce((sum, head) => {
-      return sum + head.fy_data.reduce((fySum, fy) => fySum + (fy[key] || 0), 0);
-    }, 0);
-  };
+  const handlePrint = () => window.print();
 
   if (loading) {
     return (
       <AppLayout>
-        <div className="flex justify-center py-20"><Loader2 className="h-10 w-10 animate-spin text-indigo-600" /></div>
+        <div className="flex justify-center py-20">
+          <Loader2 className="h-10 w-10 animate-spin text-indigo-600" />
+        </div>
       </AppLayout>
     );
   }
 
-  // Group heads by category
-  // Group heads based on our forced API categories
-  const groupedHeads: Record<string, UCHeadData[]> = {
-    'Non-Recurring': ucData?.heads.filter(h => h.category === 'Non-Recurring') || [],
-    'Recurring': ucData?.heads.filter(h => h.category === 'Recurring') || [],
-    'Other': ucData?.heads.filter(h => h.category !== 'Non-Recurring' && h.category !== 'Recurring') || [],
+  const recurringHeads =
+    ucData?.heads.filter((h) => h.category === "Recurring") || [];
+  const nonRecurringHeads =
+    ucData?.heads.filter((h) => h.category === "Non-Recurring") || [];
+  const fyColumns = ucData?.fys || [];
+
+  // ✅ Balance = Total Fund (selected FY) - selected FY's expenditure
+  const getBalance = (head: UCHeadData) => {
+    const selFyData = head.fy_data.find((f) => f.fy === selectedFY);
+    const selExp = selFyData?.spent || 0;
+    return head.total_fund - selExp;
   };
 
   return (
     <AppLayout>
-      <div className="max-w-[1400px] mx-auto space-y-6">
-        
-        {/* Header (Hide on Print) */}
+      <div className="max-w-[1600px] mx-auto space-y-6">
+        {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
           <div className="flex items-center gap-4">
             <Link href="/reports">
-              <NeoButton variant="secondary" size="md" icon={<ArrowLeft className="h-4 w-4" />}>
+              <NeoButton
+                variant="secondary"
+                size="md"
+                icon={<ArrowLeft className="h-4 w-4" />}
+              >
                 Back
               </NeoButton>
             </Link>
@@ -109,174 +113,473 @@ export default function UtilizationCertificatePage() {
                 <FileCheck className="h-6 w-6" />
               </NeoIconBox>
               <div>
-                <h1 className="text-2xl font-bold text-slate-800">Utilization Certificate (UC)</h1>
-                <p className="text-sm text-slate-500">Statement of Expenditure</p>
+                <h1 className="text-2xl font-bold text-slate-800">
+                  Utilization Certificate (UC)
+                </h1>
+                <p className="text-sm text-slate-500">
+                  Year-wise Statement of Expenditure
+                </p>
               </div>
             </div>
           </div>
-          <NeoButton variant="primary" onClick={handlePrint} icon={<Printer className="h-4 w-4" />}>
+          <NeoButton
+            variant="primary"
+            onClick={handlePrint}
+            icon={<Printer className="h-4 w-4" />}
+          >
             Print UC
           </NeoButton>
         </div>
 
-        {/* Project Selector (Hide on Print) */}
+        {/* Filters */}
         <NeoCard padding="sm" className="print:hidden">
-          <div className="flex items-center gap-4">
-            <label className="text-sm font-bold text-slate-700 whitespace-nowrap">Select Project:</label>
-            <select
-              value={selectedProjectId}
-              onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="w-full h-11 px-4 rounded-xl bg-[#e0e5ec] text-sm text-slate-700 border-0 outline-none font-medium"
-              style={{ boxShadow: "inset 3px 3px 6px #b8bcc2, inset -3px -3px 6px #ffffff" }}
-            >
-              {projects.map(p => (
-                <option key={p.id} value={p.id}>{p.project_code} - {p.project_name}</option>
-              ))}
-            </select>
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2 flex-1 min-w-[250px]">
+              <label className="text-sm font-bold text-slate-700 whitespace-nowrap">
+                Project:
+              </label>
+              <select
+                value={selectedProjectId}
+                onChange={(e) => setSelectedProjectId(e.target.value)}
+                className="w-full h-11 px-4 rounded-xl bg-[#e0e5ec] text-sm text-slate-700 border-0 outline-none font-medium"
+                style={{
+                  boxShadow:
+                    "inset 3px 3px 6px #b8bcc2, inset -3px -3px 6px #ffffff",
+                }}
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.project_code} - {p.project_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label className="text-sm font-bold text-slate-700 whitespace-nowrap">
+                FY:
+              </label>
+              <select
+                value={selectedFY}
+                onChange={(e) => setSelectedFY(e.target.value)}
+                className="h-11 px-4 rounded-xl bg-[#e0e5ec] text-sm text-slate-700 border-0 outline-none font-medium"
+                style={{
+                  boxShadow:
+                    "inset 3px 3px 6px #b8bcc2, inset -3px -3px 6px #ffffff",
+                }}
+              >
+                {ucData?.fys.map((fy) => (
+                  <option key={fy} value={fy}>
+                    FY {fy}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </NeoCard>
 
         {error && (
-          <NeoCard className="print:hidden"><p className="text-red-600">{error}</p></NeoCard>
+          <NeoCard className="print:hidden">
+            <p className="text-red-600">{error}</p>
+          </NeoCard>
         )}
 
-        {/* UC Preview Area */}
         {fetchingUC ? (
           <div className="flex justify-center py-20 print:hidden">
             <Loader2 className="h-10 w-10 animate-spin text-indigo-600" />
           </div>
         ) : ucData ? (
-          <div className="bg-white p-6 shadow-xl print:shadow-none text-black font-sans text-xs">
-            
-            {/* Print Header */}
-            <div className="text-center mb-6">
-              <h2 className="text-sm font-bold uppercase tracking-widest">Request for Annual Installment with Utilization Statement of Expenditure</h2>
+          <div className="bg-white p-6 shadow-xl print:shadow-none text-black font-sans text-[10px]">
+            {/* Title */}
+            <div className="text-center mb-4">
+              <h2 className="text-sm font-bold uppercase tracking-widest">
+                Request for Annual Installment with Utilization Statement of
+                Expenditure
+              </h2>
+              <p className="text-xs mt-1">FY {selectedFY}</p>
             </div>
 
             {/* Project Info */}
-            <div className="mb-6 space-y-1">
-              <p><strong>1. Name of the PI:</strong> {ucData.project.pi}</p>
-              <p><strong>2. Project Code & Name:</strong> {ucData.project.code} - {ucData.project.name}</p>
-              <p><strong>3. Funding Agency:</strong> {ucData.project.agency}</p>
-              <p><strong>4. Date of Request:</strong> {new Date().toLocaleDateString('en-GB')}</p>
+            <div className="mb-4 space-y-0.5">
+              <p>
+                <strong>1. Name of the PI:</strong> {ucData.project.pi}
+              </p>
+              <p>
+                <strong>2. Project Code & Name:</strong> {ucData.project.code} -{" "}
+                {ucData.project.name}
+              </p>
+              <p>
+                <strong>3. Funding Agency:</strong> {ucData.project.agency}
+              </p>
+              <p>
+                <strong>4. Date:</strong>{" "}
+                {new Date().toLocaleDateString("en-GB")}
+              </p>
             </div>
 
-            {/* Complex Table */}
+            {/* Table */}
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse border border-black text-center">
-                
-                {/* Table Headers */}
+              <table className="w-full border-collapse border border-black text-center text-[9px]">
                 <thead>
                   <tr className="bg-gray-100">
-                    <th className="border border-black p-2" rowSpan={2}>Sl. No.</th>
-                    <th className="border border-black p-2" rowSpan={2}>Sanctioned/Head</th>
-                    <th className="border border-black p-2" rowSpan={2}>Total Fund Sanctioned</th>
-                    
-                    {/* FY Columns */}
-                    {ucData.fys.map(fy => (
-                      <th key={fy} className="border border-black p-2" colSpan={3}>FY {fy}</th>
-                    ))}
-
-                    {/* Grand Total Columns */}
-                    <th className="border border-black p-2 bg-blue-50" colSpan={3}>Grand Total (All FYs)</th>
-                    
-                    <th className="border border-black p-2" rowSpan={2}>Unspent Balance as on Date</th>
-                    <th className="border border-black p-2" rowSpan={2}>Balance Returned / Refunded</th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      SR. No.
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Sanctioned Budget Heads
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Total Sanctioned Fund
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Received Fund During the Year
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Carry Forward
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Total Fund During the Year
+                    </th>
+                    <th
+                      className="border border-black p-1"
+                      colSpan={fyColumns.length}
+                    >
+                      Expenditure Incurred
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Total Expenditure
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Balance Amount During the Year
+                    </th>
+                    <th className="border border-black p-1" rowSpan={2}>
+                      Remarks
+                    </th>
                   </tr>
                   <tr className="bg-gray-50">
-                    {/* Sub-headers for FYs */}
-                    {ucData.fys.map(fy => (
-                      <React.Fragment key={`sub-${fy}`}>
-                        <th className="border border-black p-1">Released</th>
-                        <th className="border border-black p-1">Expenditure</th>
-                        <th className="border border-black p-1">Balance</th>
-                      </React.Fragment>
+                    {fyColumns.map((fy) => (
+                      <th key={fy} className="border border-black p-1">
+                        {fy}
+                      </th>
                     ))}
-                    {/* Sub-headers for Grand Total */}
-                    <th className="border border-black p-1 bg-blue-50">Released</th>
-                    <th className="border border-black p-1 bg-blue-50">Expenditure</th>
-                    <th className="border border-black p-1 bg-blue-50">Balance</th>
                   </tr>
                 </thead>
 
                 <tbody>
-                  {Object.entries(groupedHeads).map(([categoryName, heads]) => {
-                    if (heads.length === 0) return null;
-                    
-                    return (
-                      <React.Fragment key={categoryName}>
-                        {/* Category Header Row */}
-                        <tr className="bg-gray-200 font-bold text-left">
-                          <td className="border border-black p-2 text-center">-</td>
-                          <td className="border border-black p-2 uppercase" colSpan={2}>{categoryName} Head</td>
-                          
-                          {ucData.fys.map((_, i) => (
-                            <td key={i} className="border border-black p-2" colSpan={3}></td>
-                          ))}
-                          <td className="border border-black p-2" colSpan={3}></td>
-                          <td className="border border-black p-2"></td>
-                          <td className="border border-black p-2"></td>
+                  {/* Recurring */}
+                  {recurringHeads.length > 0 && (
+                    <>
+                      <tr className="bg-gray-200">
+                        <td
+                          className="border border-black p-1"
+                          colSpan={6 + fyColumns.length + 3}
+                        >
+                          <strong>Recurring</strong>
+                        </td>
+                      </tr>
+                      {recurringHeads.map((head, idx) => (
+                        <tr key={head.head_id}>
+                          <td className="border border-black p-1">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-black p-1 text-left">
+                            {head.head_name}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.total_sanctioned || 0)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.received_during_year)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.carry_forward)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.total_fund)}
+                          </td>
+                          {fyColumns.map((fy) => {
+                            const fyData = head.fy_data.find(
+                              (f) => f.fy === fy
+                            );
+                            return (
+                              <td
+                                key={fy}
+                                className="border border-black p-1 text-right"
+                              >
+                                {formatCurrency(fyData?.spent || 0)}
+                              </td>
+                            );
+                          })}
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.total_expenditure)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(getBalance(head))}
+                          </td>
+                          <td className="border border-black p-1"></td>
                         </tr>
+                      ))}
+                      {/* Recurring Total */}
+                      <tr className="bg-gray-100 font-bold">
+                        <td className="border border-black p-1" colSpan={2}>
+                          Recurring Total
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            recurringHeads.reduce(
+                              (s, h) => s + (h.total_sanctioned || 0),
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            recurringHeads.reduce(
+                              (s, h) => s + h.received_during_year,
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            recurringHeads.reduce(
+                              (s, h) => s + h.carry_forward,
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            recurringHeads.reduce(
+                              (s, h) => s + h.total_fund,
+                              0
+                            )
+                          )}
+                        </td>
+                        {fyColumns.map((fy) => (
+                          <td
+                            key={fy}
+                            className="border border-black p-1 text-right"
+                          >
+                            {formatCurrency(
+                              recurringHeads.reduce((sum, h) => {
+                                const fyData = h.fy_data.find(
+                                  (f) => f.fy === fy
+                                );
+                                return sum + (fyData?.spent || 0);
+                              }, 0)
+                            )}
+                          </td>
+                        ))}
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            recurringHeads.reduce(
+                              (s, h) => s + h.total_expenditure,
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            recurringHeads.reduce(
+                              (s, h) => s + getBalance(h),
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1"></td>
+                      </tr>
+                    </>
+                  )}
 
-                        {/* Head Rows */}
-                        {heads.map((head, idx) => {
-                          const grandReleased = head.fy_data.reduce((sum, fy) => sum + fy.allocated, 0);
-                          const grandSpent = head.fy_data.reduce((sum, fy) => sum + fy.spent, 0);
-                          const grandBalance = grandReleased - grandSpent;
-
-                          return (
-                            <tr key={head.head_id}>
-                              <td className="border border-black p-2">{idx + 1}</td>
-                              <td className="border border-black p-2 text-left font-semibold">{head.head_name}</td>
-                              <td className="border border-black p-2 text-right">{formatCurrency(head.total_sanctioned)}</td>
-                              
-                              {head.fy_data.map((fy, i) => (
-                                <React.Fragment key={i}>
-                                  <td className="border border-black p-1 text-right">{formatCurrency(fy.allocated)}</td>
-                                  <td className="border border-black p-1 text-right">{formatCurrency(fy.spent)}</td>
-                                  <td className="border border-black p-1 text-right">{formatCurrency(fy.balance)}</td>
-                                </React.Fragment>
-                              ))}
-
-                              <td className="border border-black p-1 text-right bg-blue-50 font-semibold">{formatCurrency(grandReleased)}</td>
-                              <td className="border border-black p-1 text-right bg-blue-50 font-semibold">{formatCurrency(grandSpent)}</td>
-                              <td className="border border-black p-1 text-right bg-blue-50 font-semibold">{formatCurrency(grandBalance)}</td>
-
-                              <td className="border border-black p-1 text-right">{formatCurrency(grandBalance)}</td>
-                              <td className="border border-black p-1 text-right">₹0.00</td>
-                            </tr>
-                          );
-                        })}
-                      </React.Fragment>
-                    );
-                  })}
+                  {/* Non-Recurring */}
+                  {nonRecurringHeads.length > 0 && (
+                    <>
+                      <tr className="bg-gray-200">
+                        <td
+                          className="border border-black p-1"
+                          colSpan={6 + fyColumns.length + 3}
+                        >
+                          <strong>Non-Recurring</strong>
+                        </td>
+                      </tr>
+                      {nonRecurringHeads.map((head, idx) => (
+                        <tr key={head.head_id}>
+                          <td className="border border-black p-1">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-black p-1 text-left">
+                            {head.head_name}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.total_sanctioned || 0)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.received_during_year)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.carry_forward)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.total_fund)}
+                          </td>
+                          {fyColumns.map((fy) => {
+                            const fyData = head.fy_data.find(
+                              (f) => f.fy === fy
+                            );
+                            return (
+                              <td
+                                key={fy}
+                                className="border border-black p-1 text-right"
+                              >
+                                {formatCurrency(fyData?.spent || 0)}
+                              </td>
+                            );
+                          })}
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(head.total_expenditure)}
+                          </td>
+                          <td className="border border-black p-1 text-right">
+                            {formatCurrency(getBalance(head))}
+                          </td>
+                          <td className="border border-black p-1"></td>
+                        </tr>
+                      ))}
+                      {/* Non-Recurring Total */}
+                      <tr className="bg-gray-100 font-bold">
+                        <td className="border border-black p-1" colSpan={2}>
+                          Non-Recurring Total
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            nonRecurringHeads.reduce(
+                              (s, h) => s + (h.total_sanctioned || 0),
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            nonRecurringHeads.reduce(
+                              (s, h) => s + h.received_during_year,
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            nonRecurringHeads.reduce(
+                              (s, h) => s + h.carry_forward,
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            nonRecurringHeads.reduce(
+                              (s, h) => s + h.total_fund,
+                              0
+                            )
+                          )}
+                        </td>
+                        {fyColumns.map((fy) => (
+                          <td
+                            key={fy}
+                            className="border border-black p-1 text-right"
+                          >
+                            {formatCurrency(
+                              nonRecurringHeads.reduce((sum, h) => {
+                                const fyData = h.fy_data.find(
+                                  (f) => f.fy === fy
+                                );
+                                return sum + (fyData?.spent || 0);
+                              }, 0)
+                            )}
+                          </td>
+                        ))}
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            nonRecurringHeads.reduce(
+                              (s, h) => s + h.total_expenditure,
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1 text-right">
+                          {formatCurrency(
+                            nonRecurringHeads.reduce(
+                              (s, h) => s + getBalance(h),
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="border border-black p-1"></td>
+                      </tr>
+                    </>
+                  )}
                 </tbody>
 
-                {/* Grand Total Footer Row */}
+                {/* Grand Total */}
                 <tfoot>
-                  <tr className="bg-green-50 font-bold">
-                    <td className="border border-black p-2" colSpan={2}>Grand Total</td>
-                    <td className="border border-black p-2 text-right">
-                      {formatCurrency(ucData.project.total_sanctioned_amount || ucData.heads.reduce((sum, h) => sum + h.total_sanctioned, 0))}
+                  <tr className="bg-green-100 font-bold">
+                    <td className="border border-black p-1" colSpan={2}>
+                      Grand Total
                     </td>
-                    
-                    {ucData.fys.map((_, i) => (
-                      <React.Fragment key={`footer-${i}`}>
-                        <td className="border border-black p-1 text-right">{formatCurrency(getFYTotal(i, 'allocated'))}</td>
-                        <td className="border border-black p-1 text-right">{formatCurrency(getFYTotal(i, 'spent'))}</td>
-                        <td className="border border-black p-1 text-right">{formatCurrency(getFYTotal(i, 'balance'))}</td>
-                      </React.Fragment>
+                    <td className="border border-black p-1 text-right">
+                      {formatCurrency(
+                        ucData.heads.reduce(
+                          (s, h) => s + (h.total_sanctioned || 0),
+                          0
+                        )
+                      )}
+                    </td>
+                    <td className="border border-black p-1 text-right">
+                      {formatCurrency(
+                        ucData.heads.reduce(
+                          (s, h) => s + h.received_during_year,
+                          0
+                        )
+                      )}
+                    </td>
+                    <td className="border border-black p-1 text-right">
+                      {formatCurrency(
+                        ucData.heads.reduce((s, h) => s + h.carry_forward, 0)
+                      )}
+                    </td>
+                    <td className="border border-black p-1 text-right">
+                      {formatCurrency(
+                        ucData.heads.reduce((s, h) => s + h.total_fund, 0)
+                      )}
+                    </td>
+                    {fyColumns.map((fy) => (
+                      <td
+                        key={fy}
+                        className="border border-black p-1 text-right"
+                      >
+                        {formatCurrency(
+                          ucData.heads.reduce((sum, h) => {
+                            const fyData = h.fy_data.find((f) => f.fy === fy);
+                            return sum + (fyData?.spent || 0);
+                          }, 0)
+                        )}
+                      </td>
                     ))}
-
-                    <td className="border border-black p-1 text-right bg-blue-100">{formatCurrency(getGrandTotal('allocated'))}</td>
-                    <td className="border border-black p-1 text-right bg-blue-100">{formatCurrency(getGrandTotal('spent'))}</td>
-                    <td className="border border-black p-1 text-right bg-blue-100">{formatCurrency(getGrandTotal('balance'))}</td>
-
-                    <td className="border border-black p-1 text-right">{formatCurrency(getGrandTotal('balance'))}</td>
-                    <td className="border border-black p-1 text-right">₹0.00</td>
+                    <td className="border border-black p-1 text-right">
+                      {formatCurrency(
+                        ucData.heads.reduce(
+                          (s, h) => s + h.total_expenditure,
+                          0
+                        )
+                      )}
+                    </td>
+                    <td className="border border-black p-1 text-right">
+                      {formatCurrency(
+                        ucData.heads.reduce((s, h) => s + getBalance(h), 0)
+                      )}
+                    </td>
+                    <td className="border border-black p-1"></td>
                   </tr>
                 </tfoot>
-
               </table>
             </div>
 
@@ -284,33 +587,33 @@ export default function UtilizationCertificatePage() {
             <div className="mt-20 flex justify-between px-10">
               <div className="text-center w-48">
                 <div className="border-t border-black pt-2">
-                  <p className="font-bold text-sm">Prepared By</p>
-                  <p className="text-xs">Accounts Assistant</p>
+                  <p className="font-bold text-xs">Prepared By</p>
+                  <p className="text-[10px]">Accounts Assistant</p>
                 </div>
               </div>
-              
               <div className="text-center w-48">
                 <div className="border-t border-black pt-2">
-                  <p className="font-bold text-sm">Finance Officer</p>
-                  <p className="text-xs">IIT (BHU)</p>
+                  <p className="font-bold text-xs">Finance Officer</p>
+                  <p className="text-[10px]">IIT (BHU)</p>
                 </div>
               </div>
-
               <div className="text-center w-48">
                 <div className="border-t border-black pt-2">
-                  <p className="font-bold text-sm">Registrar / Dean</p>
-                  <p className="text-xs">IIT (BHU)</p>
+                  <p className="font-bold text-xs">Registrar / Dean</p>
+                  <p className="text-[10px]">IIT (BHU)</p>
                 </div>
               </div>
             </div>
-
           </div>
         ) : (
-          <NeoCard><p className="text-center py-10 text-slate-500">No data available for this project.</p></NeoCard>
+          <NeoCard>
+            <p className="text-center py-10 text-slate-500">
+              No data available for this project.
+            </p>
+          </NeoCard>
         )}
       </div>
 
-      {/* Print Styles */}
       <style jsx global>{`
         @media print {
           body {

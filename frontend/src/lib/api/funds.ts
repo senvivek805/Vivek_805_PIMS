@@ -363,8 +363,8 @@ export async function bulkSaveBreakups(
 
 export interface BudgetOverviewSummary {
   total_received: number;
-  total_new_received: number;       // ✅ ADDED
-  total_carry_forward: number;      // ✅ ADDED
+  total_new_received: number;
+  total_carry_forward: number;
   total_allocated: number;
   total_spent: number;
   total_balance: number;
@@ -402,6 +402,8 @@ export interface ProjectWiseItem {
   project_code: string;
   project_name: string;
   received: number;
+  new_received?: number;
+  carry_forward?: number;
   allocated: number;
   spent: number;
   balance: number;
@@ -410,7 +412,7 @@ export interface ProjectWiseItem {
 export interface BudgetOverviewResponse {
   summary: BudgetOverviewSummary;
   fy_wise: FYWiseItem[];
-  fy_wise_new_cf: FYWiseNewCFItem[];   // ✅ ADDED
+  fy_wise_new_cf: FYWiseNewCFItem[];
   head_wise: HeadWiseItem[];
   project_wise: ProjectWiseItem[];
   available_fys: string[];
@@ -467,5 +469,60 @@ export async function getCarryForwardBalance(
 
   return fetchWithCsrf<CarryForwardBalance>(
     `${API_BASE_URL}/fund-receipts/carry-forward-balance/?${query.toString()}`
+  );
+}
+
+// ============================================
+// UC DATA — Dynamic FY-wise (NEW)
+// ============================================
+
+export interface UCFYData {
+  fy: string;
+  allocated: number;
+  spent: number;
+  balance: number;
+}
+
+export interface UCHeadData {
+  head_id: number;
+  head_name: string;
+  head_code: string;
+  category: string;
+  total_sanctioned: number;
+  total_allocated: number;
+  received_during_year: number;
+  carry_forward: number;
+  total_fund: number;
+  fy_data: UCFYData[];
+  total_expenditure: number;
+  balance: number;
+}
+
+export interface UCProjectData {
+  id: number;
+  code: string;
+  name: string;
+  pi: string;
+  agency: string;
+  total_sanctioned_amount: number;
+}
+
+export interface UCDataResponse {
+  project: UCProjectData;
+  selected_fy: string;
+  fys: string[];
+  heads: UCHeadData[];
+}
+
+export async function getProjectUCData(
+  projectId: number,
+  financialYear?: string
+): Promise<UCDataResponse> {
+  const query = new URLSearchParams();
+  if (financialYear) query.append("financial_year", financialYear);
+  query.append("format", "json");
+
+  return fetchWithCsrf<UCDataResponse>(
+    `${API_BASE_URL}/projects/${projectId}/uc-data/?${query.toString()}`
   );
 }
